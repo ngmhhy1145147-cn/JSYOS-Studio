@@ -1,0 +1,143 @@
+<Window x:Class="JsyOs.App.Views.Dialogs.DownloadAdvancedDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="多源镜像解析与下载引擎高级设置"
+        Width="980"
+        Height="720"
+        MinWidth="760"
+        MinHeight="560"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+    <Grid Margin="{DynamicResource PagePadding}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,12">
+            <TextBlock Text="多源官方镜像解析、2s 测速与下载引擎调优" Style="{StaticResource SectionTitle}" FontSize="17" />
+            <TextBlock Text="支持微软 MCT products.xml、Microsoft ISO API (Fido)、UUP dump 搜索、自定义 JSON 订阅与并发参数调优"
+                       Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Multi-Source Resolver & Subscriptions -->
+                <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="微软官方直链动态解析与自定义镜像订阅" Style="{StaticResource SectionTitle}" Margin="0,0,0,10" />
+
+                        <WrapPanel Margin="0,0,0,8">
+                            <Button Content="拉取 MCT products.xml" Style="{StaticResource PrimaryAccentButton}" Command="{Binding FetchMctCatalogCommand}" Margin="0,0,8,6" />
+                            <ComboBox ItemsSource="{Binding MsIsoOsFamilies}" SelectedItem="{Binding MsIsoOsFamily}" Width="125" Margin="0,0,6,6" />
+                            <Button Content="查询微软 ISO API (Fido)" Command="{Binding QueryMsIsoApiCommand}" Margin="0,0,8,6" />
+                            <Button Content="解析选中项直链" Command="{Binding ResolveSelectedCandidateCommand}" Margin="0,0,16,6" />
+
+                            <TextBox Text="{Binding UupSearchQuery, UpdateSourceTrigger=PropertyChanged}" Width="155" Margin="0,0,6,6"
+                                     ToolTip="输入 Windows Build 或关键词搜索 UUP dump" />
+                            <Button Content="搜索 UUP dump" Command="{Binding SearchUupDumpCommand}" Margin="0,0,8,6" />
+                        </WrapPanel>
+
+                        <Grid Margin="0,0,0,10" Visibility="{Binding UupBuilds.Count, Converter={StaticResource NullOrEmptyToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="UUP 匹配构建:" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding UupBuilds}" SelectedItem="{Binding SelectedUupBuild}" DisplayMemberPath="Title" Margin="0,0,8,0" />
+                            <Button Grid.Column="2" Content="获取 UUP 文件直链" Command="{Binding ResolveUupFilesCommand}" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="180" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" Content="导入订阅 JSON..." Command="{Binding ImportSubscriptionFileCommand}" Margin="0,0,8,0" />
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding Subscriptions}" SelectedItem="{Binding SelectedSubscription}" DisplayMemberPath="Name" Margin="0,0,6,0" />
+                            <Button Grid.Column="2" Content="移除订阅" Command="{Binding RemoveSubscriptionCommand}" Margin="0,0,10,0" />
+                            <TextBox Grid.Column="3" Text="{Binding SubscriptionUrlInput, UpdateSourceTrigger=PropertyChanged}" ToolTip="输入远程自定义镜像 JSON 订阅 URL" Margin="0,0,6,0" />
+                            <Button Grid.Column="4" Content="从 URL 订阅" Command="{Binding ImportSubscriptionUrlCommand}" />
+                        </Grid>
+
+                        <TextBlock Text="{Binding MultiSourceStatusText}" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <DataGrid ItemsSource="{Binding ResolvedCandidates}" SelectedItem="{Binding SelectedCandidate}" MaxHeight="180"
+                                  Visibility="{Binding ResolvedCandidates.Count, Converter={StaticResource NullOrEmptyToVis}}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="来源" Binding="{Binding SourceKind}" Width="125" />
+                                <DataGridTextColumn Header="镜像名称" Binding="{Binding Title}" Width="2*" />
+                                <DataGridTextColumn Header="版本" Binding="{Binding Version}" Width="105" />
+                                <DataGridTextColumn Header="架构" Binding="{Binding Architecture}" Width="65" />
+                                <DataGridTextColumn Header="大小" Binding="{Binding ExpectedSizeBytes, Converter={StaticResource BytesToHumanSize}}" Width="95" />
+                                <DataGridTextColumn Header="SHA-256" Binding="{Binding ExpectedSha256}" Width="1.2*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 2s Mirror Speed Probe & Engine Tuning -->
+                <Border Style="{StaticResource CardBorder}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="下载引擎、并发看门狗与 2s 并发镜像测速" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="2s 并发镜像测速" Style="{StaticResource PrimaryAccentButton}" Command="{Binding ProbeMirrorsCommand}" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="180" />
+                                <ColumnDefinition Width="20" />
+                                <ColumnDefinition Width="110" />
+                                <ColumnDefinition Width="80" />
+                                <ColumnDefinition Width="20" />
+                                <ColumnDefinition Width="145" />
+                                <ColumnDefinition Width="80" />
+                                <ColumnDefinition Width="20" />
+                                <ColumnDefinition Width="115" />
+                                <ColumnDefinition Width="75" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="首选下载引擎:" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding DownloadEngines}" SelectedItem="{Binding SelectedDownloadEngine}" />
+
+                            <TextBlock Grid.Column="3" Text="并发线程数:" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="4" Text="{Binding DownloadThreads, UpdateSourceTrigger=PropertyChanged}" />
+
+                            <TextBlock Grid.Column="6" Text="最低速度阈值 (KB/s):" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="7" Text="{Binding WatchdogMinKbps, UpdateSourceTrigger=PropertyChanged}" />
+
+                            <TextBlock Grid.Column="9" Text="停滞超时 (秒):" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="10" Text="{Binding WatchdogSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                        </Grid>
+
+                        <DataGrid ItemsSource="{Binding ProbedMirrors}" MaxHeight="180"
+                                  Visibility="{Binding ProbedMirrors.Count, Converter={StaticResource NullOrEmptyToVis}}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="镜像节点" Binding="{Binding Label}" Width="1.2*" />
+                                <DataGridTextColumn Header="可达" Binding="{Binding IsReachable, Converter={StaticResource BoolToValidText}, ConverterParameter='可达|失败'}" Width="70" />
+                                <DataGridTextColumn Header="Range" Binding="{Binding SupportsRanges, Converter={StaticResource BoolToValidText}, ConverterParameter='支持|不支持'}" Width="75" />
+                                <DataGridTextColumn Header="测速 (KB/s)" Binding="{Binding SpeedKbps, StringFormat={}{0:F1}}" Width="105" />
+                                <DataGridTextColumn Header="延迟 (ms)" Binding="{Binding LatencyMs, StringFormat={}{0:F0}}" Width="90" />
+                                <DataGridTextColumn Header="URL / 失败原因" Binding="{Binding Url}" Width="2*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="应用并返回下载页" Style="{StaticResource PrimaryAccentButton}" IsDefault="True" IsCancel="True" MinWidth="130" Click="CloseButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

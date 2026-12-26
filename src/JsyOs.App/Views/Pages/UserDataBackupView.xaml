@@ -1,0 +1,152 @@
+<UserControl x:Class="JsyOs.App.Views.Pages.UserDataBackupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="{DynamicResource PagePadding}">
+        <StackPanel>
+            <StackPanel Margin="0,0,0,16">
+                <TextBlock Text="个人数据备份与迁移" Style="{StaticResource PageTitle}" />
+                <TextBlock Text="按“勾选系统个人目录 → 添加附加预设目录 → 执行备份或校验还原”三步快速保护个人数据，生成 SHA-256 校验清单"
+                           Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+            </StackPanel>
+
+            <!-- Step 1: Known Folders -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <Border Style="{StaticResource StepBadgeBorder}">
+                            <TextBlock Text="步骤 1" Style="{StaticResource StepBadgeText}" />
+                        </Border>
+                        <TextBlock Text="系统标准个人目录 (Known Folders)" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0">
+                            <CheckBox Content="我的文档 (Documents)" IsChecked="{Binding IncludeDocuments}" FontWeight="Medium" />
+                            <TextBlock Text="{Binding DocumentsPathPreview}" Style="{StaticResource CaptionText}" Margin="26,2,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="0" Grid.Column="2">
+                            <CheckBox Content="个人桌面 (Desktop)" IsChecked="{Binding IncludeDesktop}" FontWeight="Medium" />
+                            <TextBlock Text="{Binding DesktopPathPreview}" Style="{StaticResource CaptionText}" Margin="26,2,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0">
+                            <CheckBox Content="公共桌面 (Public Desktop)" IsChecked="{Binding IncludePublicDesktop}" FontWeight="Medium" />
+                            <TextBlock Text="{Binding PublicDesktopPathPreview}" Style="{StaticResource CaptionText}" Margin="26,2,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="2">
+                            <CheckBox Content="IE / 系统收藏夹 (Favorites)" IsChecked="{Binding IncludeFavorites}" FontWeight="Medium" />
+                            <TextBlock Text="{Binding FavoritesPathPreview}" Style="{StaticResource CaptionText}" Margin="26,2,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 2: Extra Directories & Presets -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource StepBadgeBorder}">
+                                <TextBlock Text="步骤 2" Style="{StaticResource StepBadgeText}" />
+                            </Border>
+                            <TextBlock Text="附加目录与社交/浏览器快捷预设" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <WrapPanel Grid.Column="1">
+                            <Button Content="+ 微信数据" Command="{Binding AddWeChatPresetCommand}" Margin="0,0,6,0" />
+                            <Button Content="+ QQ 数据" Command="{Binding AddQqPresetCommand}" Margin="0,0,6,0" />
+                            <Button Content="+ 浏览器配置" Command="{Binding AddBrowserPresetCommand}" Margin="0,0,6,0" />
+                            <Button Content="添加自定义目录..." Command="{Binding AddExtraFolderCommand}" Margin="0,0,6,0" />
+                            <Button Content="移除选中" Command="{Binding RemoveExtraFolderCommand}" />
+                        </WrapPanel>
+                    </Grid>
+
+                    <ListBox ItemsSource="{Binding ExtraDirectories}"
+                             SelectedItem="{Binding SelectedExtraDirectory}"
+                             MinHeight="90"
+                             MaxHeight="160"
+                             Background="{DynamicResource ControlFillBrush}"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
+                             BorderBrush="{DynamicResource CardBorderBrush}"
+                             BorderThickness="1" />
+                </StackPanel>
+            </Border>
+
+            <!-- Step 3: Destination & Actions -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Style="{StaticResource StepBadgeBorder}">
+                            <TextBlock Text="步骤 3" Style="{StaticResource StepBadgeText}" />
+                        </Border>
+                        <TextBlock Text="备份位置、还原选项与 SHA-256 清单校验" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="12" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="备份存放根目录:" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding BackupRootDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                        <Button Grid.Row="0" Grid.Column="3" Content="浏览目录..." Command="{Binding BrowseBackupDestCommand}" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="自定义还原目标 (可选):" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="2" Grid.Column="1"
+                                 Text="{Binding CustomRestoreRoot, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="留空表示按清单原始绝对路径还原"
+                                 Margin="0,0,8,0" />
+                        <Button Grid.Row="2" Grid.Column="2" Content="清空" Command="{Binding ClearCustomRestoreRootCommand}" Margin="0,0,8,0" />
+                        <Button Grid.Row="2" Grid.Column="3" Content="选择目录..." Command="{Binding BrowseCustomRestoreRootCommand}" />
+
+                        <CheckBox Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4"
+                                  Content="还原时覆盖目标位置的同名已有文件"
+                                  IsChecked="{Binding OverwriteExisting}" />
+                    </Grid>
+
+                    <!-- SHA-256 Manifest Summary -->
+                    <Border Style="{StaticResource ElevatedCardBorder}" Margin="0,14,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding ManifestSummary}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Button Grid.Column="1" Content="查看完整清单 JSON" Command="{Binding InspectManifestCommand}" Margin="12,0,0,0" />
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                        <Button Content="校验并还原选中备份" Command="{Binding RestoreBackupCommand}" Margin="0,0,10,0" />
+                        <Button Content="立即备份个人数据" Style="{StaticResource PrimaryAccentButton}" Command="{Binding BackupNowCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

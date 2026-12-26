@@ -1,0 +1,42 @@
+<Window x:Class="JsyOs.App.Views.Dialogs.PlanPreviewDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding HeaderTitle}"
+        Width="760"
+        Height="560"
+        MinWidth="600"
+        MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+    <Grid Margin="{DynamicResource PagePadding}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,12">
+            <TextBlock Text="{Binding HeaderTitle}" Style="{StaticResource SectionTitle}" FontSize="17" />
+            <TextBlock Text="{Binding SubTitle}" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <TextBox Grid.Row="1"
+                 Text="{Binding BodyText, Mode=OneWay}"
+                 IsReadOnly="True"
+                 AcceptsReturn="True"
+                 TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto"
+                 HorizontalScrollBarVisibility="Auto"
+                 VerticalContentAlignment="Top"
+                 Background="{DynamicResource LogConsoleBrush}"
+                 Foreground="{DynamicResource TextPrimaryBrush}"
+                 FontFamily="{StaticResource AppMonoFontFamily}"
+                 FontSize="12.5"
+                 Padding="12" />
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="复制到剪贴板" Click="CopyButton_Click" Margin="0,0,10,0" />
+            <Button Content="关闭" Style="{StaticResource PrimaryAccentButton}" IsDefault="True" IsCancel="True" MinWidth="96" Click="CloseButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,146 @@
+<UserControl x:Class="JsyOs.App.Views.Pages.UsbCreatorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="{DynamicResource PagePadding}">
+        <StackPanel>
+            <!-- Header -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="U 盘启动盘制作" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="支持 UEFI / Legacy 双启动、UEFI+数据双分区与 >4GB WIM 自动分割；QEMU 预览与 CA2023 选项位于高级弹窗"
+                               Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="QEMU 预览与高级选项..." Command="{Binding OpenQemuPreviewCommand}" Margin="0,0,10,0" />
+                    <Button Content="刷新 USB 设备列表" Command="{Binding RefreshUsbDisksCommand}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Safety Guard Banner -->
+            <Border Background="{DynamicResource DangerSubtleBrush}"
+                    BorderBrush="{DynamicResource DangerBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource CardCornerRadius}"
+                    Padding="{DynamicResource ElevatedCardPadding}"
+                    Margin="0,0,0,16">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource FluentIconFont}" FontSize="18"
+                               Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <StackPanel>
+                        <TextBlock Text="安全隔离保护已启用" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+                        <TextBlock Text="列表已自动过滤所有固定硬盘、系统盘与引导盘，仅显示非系统/非引导的 USB 可移动设备。若需无损测试脚本与 WIM 分割流程，请勾选下方的“演练 / 仅暂存模式”。"
+                                   TextWrapping="Wrap" Margin="0,3,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 1: Target Disk & Partition Options -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Style="{StaticResource StepBadgeBorder}">
+                            <TextBlock Text="步骤 1" Style="{StaticResource StepBadgeText}" />
+                        </Border>
+                        <TextBlock Text="目标 USB 磁盘与分区格式" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="135" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="125" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="目标 USB 设备:" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="4"
+                                  ItemsSource="{Binding EligibleUsbDisks}"
+                                  SelectedItem="{Binding SelectedUsbDisk}" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="分区布局模式:" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding PartitionLayouts}" SelectedItem="{Binding SelectedLayout}" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="3" Text="数据区文件系统:" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="2" Grid.Column="4" ItemsSource="{Binding FileSystems}" SelectedItem="{Binding SelectedFileSystem}" />
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="U 盘卷标:" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding VolumeLabel, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <TextBlock Grid.Row="4" Grid.Column="3" Grid.ColumnSpan="2"
+                                   Text="提示：CA 2023 启动支持、暂存目录与 QEMU -snapshot 预览可在右上角“QEMU 预览与高级选项...”中配置。"
+                                   Style="{StaticResource CaptionText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 2: PE & OS Image Assets -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource StepBadgeBorder}">
+                                <TextBlock Text="步骤 2" Style="{StaticResource StepBadgeText}" />
+                            </Border>
+                            <TextBlock Text="写入资产与安全制作 (PE / 系统镜像)" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="自动填充本机 PE" Command="{Binding AutoFillLocalPeCommand}" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="135" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="PE WIM 镜像 (可选):" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PeWimPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                        <Button Grid.Row="0" Grid.Column="2" Content="浏览 WIM..." Command="{Binding BrowsePeWimCommand}" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Boot SDI (可选):" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding BootSdiPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                        <Button Grid.Row="2" Grid.Column="2" Content="浏览 SDI..." Command="{Binding BrowseBootSdiCommand}" />
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="OS ISO/WIM (可选):" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding OsImagePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                        <Button Grid.Row="4" Grid.Column="2" Content="浏览镜像..." Command="{Binding BrowseOsImageCommand}" />
+                    </Grid>
+
+                    <CheckBox Style="{StaticResource FluentToggleSwitch}"
+                              Content="演练 / 仅暂存模式 (生成 diskpart 脚本与文件布局到暂存目录，不擦写任何物理 U 盘)"
+                              IsChecked="{Binding LocalDryRunOrStaging}"
+                              Margin="0,14,0,0" />
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                        <Button Content="QEMU 预览与高级选项..." Command="{Binding OpenQemuPreviewCommand}" Margin="0,0,10,0" />
+                        <Button Content="预览脚本与分割计划" Command="{Binding PreviewPlanCommand}" Margin="0,0,10,0" />
+                        <Button Content="制作启动 U 盘" Style="{StaticResource DangerButton}" Command="{Binding CreateUsbCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

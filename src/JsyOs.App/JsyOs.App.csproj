@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>JsyOs.App</RootNamespace>
+    <AssemblyName>JsyOsStudio</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <StartupObject>JsyOs.App.App</StartupObject>
+    <Version>1.0.0</Version>
+    <Product>JSYOS Studio</Product>
+    <Description>Clean-Room Windows 11 WinPE, OS Deployment &amp; Backup Suite</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\JsyOs.Core\JsyOs.Core.csproj" />
+    <ProjectReference Include="..\JsyOs.System\JsyOs.System.csproj">
+      <Aliases>JsySystem</Aliases>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

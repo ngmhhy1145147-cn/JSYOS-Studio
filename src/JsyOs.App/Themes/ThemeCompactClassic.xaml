@@ -1,0 +1,58 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <!-- Compact Classic Desktop Utility Style (Win32 / Sysinternals / Rufus inspired) -->
+    <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F0F0F0" />
+    <SolidColorBrush x:Key="MicaOverlayBrush" Color="#F0F0F0" />
+    <SolidColorBrush x:Key="NavRailBrush" Color="#E6E6EA" />
+    <SolidColorBrush x:Key="HeaderBarBrush" Color="#E5E5E5" />
+    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="CardElevatedBrush" Color="#F7F7F9" />
+    <SolidColorBrush x:Key="ControlFillBrush" Color="#F2F2F5" />
+    <SolidColorBrush x:Key="ControlHoverBrush" Color="#E1E6EE" />
+    <SolidColorBrush x:Key="ControlPressedBrush" Color="#CCD6E4" />
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#B8B8C0" />
+    <SolidColorBrush x:Key="SubtleBorderBrush" Color="#D0D0D8" />
+
+    <!-- Menus & Separators -->
+    <SolidColorBrush x:Key="MenuBarBrush" Color="#E5E5E5" />
+    <SolidColorBrush x:Key="MenuPopupBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="SeparatorBrush" Color="#B8B8C0" />
+
+    <!-- Typography -->
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#111114" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#44444C" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#686872" />
+    <SolidColorBrush x:Key="TextOnAccentBrush" Color="#FFFFFF" />
+
+    <!-- Accent & Semantic -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#0066CC" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#0055AA" />
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="#004488" />
+    <SolidColorBrush x:Key="AccentSubtleBrush" Color="#1A0066CC" />
+
+    <SolidColorBrush x:Key="SuccessBrush" Color="#107C10" />
+    <SolidColorBrush x:Key="SuccessSubtleBrush" Color="#1A107C10" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#9A5B00" />
+    <SolidColorBrush x:Key="WarningSubtleBrush" Color="#1AE8A000" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#C02218" />
+    <SolidColorBrush x:Key="DangerHoverBrush" Color="#D43025" />
+    <SolidColorBrush x:Key="DangerPressedBrush" Color="#9E1B12" />
+    <SolidColorBrush x:Key="DangerSubtleBrush" Color="#1AC02218" />
+
+    <SolidColorBrush x:Key="LogConsoleBrush" Color="#FAFAFC" />
+    <SolidColorBrush x:Key="SelectionBrush" Color="#2E0066CC" />
+
+    <!-- Density & Geometry Tokens (Tight, sharp utility layout) -->
+    <CornerRadius x:Key="ControlCornerRadius">2</CornerRadius>
+    <CornerRadius x:Key="CardCornerRadius">3</CornerRadius>
+    <Thickness x:Key="CardPadding">10</Thickness>
+    <Thickness x:Key="ElevatedCardPadding">9</Thickness>
+    <Thickness x:Key="PagePadding">14,12</Thickness>
+    <sys:Double x:Key="ButtonMinHeight">26</sys:Double>
+    <sys:Double x:Key="PrimaryButtonMinHeight">28</sys:Double>
+    <sys:Double x:Key="InputMinHeight">26</sys:Double>
+    <sys:Double x:Key="GridRowHeight">28</sys:Double>
+    <sys:Double x:Key="NavItemHeight">32</sys:Double>
+    <sys:Double x:Key="BaseFontSize">12</sys:Double>
+</ResourceDictionary>

@@ -1,0 +1,34 @@
+# Build & IDE intermediates
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+TestResults/
+*.trx
+*.coverage
+
+# Local caches, NuGet packages, and temp workspaces
+_dotnet_home/
+_nuget/
+_test_tmp/
+_tmp/
+_*/
+
+# Runtime logs, BCD backups, and machine-specific host artifacts
+logs/
+*.log
+*.bcd
+*.bcd.LOG*
+
+# Packaged binaries & self-contained portable runtime
+app/
+
+# Local working directories & downloaded external tools
+workspace/
+tools/
+
+# Local user-specific configuration (use config/settings.template.json instead)
+config/settings.json
+config/subscriptions.json

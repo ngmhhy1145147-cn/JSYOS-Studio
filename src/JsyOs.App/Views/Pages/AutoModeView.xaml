@@ -1,0 +1,428 @@
+<UserControl x:Class="JsyOs.App.Views.Pages.AutoModeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="clr-namespace:JsyOs.Core.Models;assembly=JsyOs.Core">
+    <UserControl.Resources>
+        <Style x:Key="WorkflowCardRadioStyle" TargetType="{x:Type RadioButton}">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type RadioButton}">
+                        <Border x:Name="Card"
+                                Background="{DynamicResource ControlFillBrush}"
+                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource ControlCornerRadius}"
+                                Padding="12,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <Border x:Name="Dot"
+                                            Width="14" Height="14"
+                                            CornerRadius="7"
+                                            BorderBrush="{DynamicResource CardBorderBrush}"
+                                            BorderThickness="1.5"
+                                            Background="Transparent"
+                                            VerticalAlignment="Center"
+                                            Margin="0,0,8,0">
+                                        <Ellipse x:Name="InnerDot"
+                                                 Width="6" Height="6"
+                                                 Fill="{DynamicResource TextOnAccentBrush}"
+                                                 Visibility="Collapsed" />
+                                    </Border>
+                                    <TextBlock x:Name="TitleText"
+                                               Text="{TemplateBinding Content}"
+                                               FontWeight="SemiBold"
+                                               FontSize="13.5"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Grid.Row="1"
+                                           Text="{TemplateBinding Tag}"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="22,0,0,0" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Dot" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Dot" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="InnerDot" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="{DynamicResource PagePadding}">
+        <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch">
+            <!-- Header -->
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="简易自动模式 (Auto Mode)" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="自动探测可用系统映像、WinPE 与目标磁盘，预填安全默认参数，并在写入前执行显式安全确认"
+                               Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="重新扫描" Command="{Binding ScanCommand}" Margin="0,0,8,0" />
+                    <Button Content="切换到完整专业模式" Command="{Binding SwitchToFullModeCommand}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Step 1: Select Common Workflow -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <Border Style="{StaticResource StatusPill}" Margin="0,0,8,0">
+                            <TextBlock Text="步骤 1" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                        <TextBlock Text="选择常用维护任务" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <UniformGrid Columns="4" Margin="0,0,-10,0">
+                        <RadioButton Style="{StaticResource WorkflowCardRadioStyle}"
+                                     GroupName="AutoWorkflowGroup"
+                                     Content="一键重装系统"
+                                     Tag="自动发现本地镜像与分区，系统盘优先 WinPE 离线准备"
+                                     IsChecked="{Binding IsOsReinstallWorkflow, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource WorkflowCardRadioStyle}"
+                                     GroupName="AutoWorkflowGroup"
+                                     Content="一键配置 WinPE"
+                                     Tag="自动探测 WinPE/WinRE 资产并安全写入 BCD 引导项"
+                                     IsChecked="{Binding IsWinPeProvisionWorkflow, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource WorkflowCardRadioStyle}"
+                                     GroupName="AutoWorkflowGroup"
+                                     Content="一键制作启动 U 盘"
+                                     Tag="严格排除系统盘与固定磁盘，仅允许合规 USB 移动盘"
+                                     IsChecked="{Binding IsUsbBootCreatorWorkflow, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource WorkflowCardRadioStyle}"
+                                     GroupName="AutoWorkflowGroup"
+                                     Content="一键备份个人数据"
+                                     Tag="备份文档/桌面/收藏夹并生成 SHA-256 校验清单"
+                                     IsChecked="{Binding IsUserDataBackupWorkflow, Mode=TwoWay}" />
+                    </UniformGrid>
+
+                    <TextBlock Text="{Binding SelectedWorkflowDescription}"
+                               Style="{StaticResource CaptionText}"
+                               TextWrapping="Wrap"
+                               Margin="0,10,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Step 2: Auto-Detected Targets & Pre-filled Safe Defaults -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource StatusPill}" Margin="0,0,8,0">
+                                <TextBlock Text="步骤 2" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                            <TextBlock Text="自动检测结果与安全默认参数" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="重新扫描" Command="{Binding ScanCommand}" />
+                    </Grid>
+
+                    <TextBlock Text="{Binding ScanStatusText}"
+                               Style="{StaticResource CaptionText}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,12" />
+
+                    <!-- 2A: OsReinstall -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="{x:Type StackPanel}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedWorkflow}" Value="{x:Static models:AutoWorkflowKind.OsReinstall}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="已发现系统镜像:" VerticalAlignment="Center" />
+                            <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                                      ItemsSource="{Binding DetectedOsImages}"
+                                      SelectedItem="{Binding SelectedOsImage}"
+                                      DisplayMemberPath="DisplayLabel" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="系统镜像路径:" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SelectedImagePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Row="2" Grid.Column="2" Content="浏览..." Command="{Binding BrowseImageCommand}" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="映像索引 (Index):" VerticalAlignment="Center" />
+                            <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal">
+                                <TextBox Width="70" Text="{Binding SelectedImageIndex, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,10,0" />
+                                <ComboBox Width="380"
+                                          ItemsSource="{Binding ImageIndexes}"
+                                          SelectedItem="{Binding SelectedImageIndexItem}"
+                                          DisplayMemberPath="DisplayName"
+                                          Visibility="{Binding ImageIndexes.Count, Converter={StaticResource NullOrEmptyToVis}}" />
+                            </StackPanel>
+
+                            <TextBlock Grid.Row="6" Grid.Column="0" Text="已发现 NTFS 分区:" VerticalAlignment="Center" />
+                            <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2"
+                                      ItemsSource="{Binding DetectedTargetVolumes}"
+                                      SelectedItem="{Binding SelectedTargetVolume}"
+                                      DisplayMemberPath="DisplayLabel" />
+
+                            <TextBlock Grid.Row="8" Grid.Column="0" Text="目标分区根目录:" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding SelectedTargetRoot, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Row="8" Grid.Column="2" Content="浏览..." Command="{Binding BrowseTargetFolderCommand}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- 2B: WinPeProvision -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="{x:Type StackPanel}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedWorkflow}" Value="{x:Static models:AutoWorkflowKind.WinPeProvision}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="已发现 WinPE 资产:" VerticalAlignment="Center" />
+                            <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                                      ItemsSource="{Binding DetectedPeAssets}"
+                                      SelectedItem="{Binding SelectedPeAsset}"
+                                      DisplayMemberPath="DisplayLabel" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="WinPE WIM 路径:" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SelectedPeWimPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Row="2" Grid.Column="2" Content="浏览..." Command="{Binding BrowsePeWimCommand}" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Boot SDI 路径:" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding SelectedPeSdiPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Row="4" Grid.Column="2" Content="浏览..." Command="{Binding BrowsePeSdiCommand}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- 2C: UsbBootCreator -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="{x:Type StackPanel}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedWorkflow}" Value="{x:Static models:AutoWorkflowKind.UsbBootCreator}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="10" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="合规 USB 移动盘:" VerticalAlignment="Center" />
+                            <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                                      ItemsSource="{Binding EligibleUsbDisks}"
+                                      SelectedItem="{Binding SelectedUsbDisk}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock>
+                                            <Run Text="Disk " />
+                                            <Run Text="{Binding DiskNumber, Mode=OneWay}" />
+                                            <Run Text=" — " />
+                                            <Run Text="{Binding FriendlyName, Mode=OneWay}" />
+                                            <Run Text=" (" />
+                                            <Run Text="{Binding SizeBytes, Mode=OneWay, Converter={StaticResource BytesToHumanSize}}" />
+                                            <Run Text=", " />
+                                            <Run Text="{Binding BusTypeName, Mode=OneWay}" />
+                                            <Run Text=")" />
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="WinPE WIM 路径:" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SelectedPeWimPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Row="2" Grid.Column="2" Content="浏览..." Command="{Binding BrowsePeWimCommand}" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Boot SDI 路径:" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding SelectedPeSdiPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Row="4" Grid.Column="2" Content="浏览..." Command="{Binding BrowsePeSdiCommand}" />
+
+                            <TextBlock Grid.Row="6" Grid.Column="0" Text="附带系统镜像 (可选):" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding SelectedImagePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Row="6" Grid.Column="2" Content="浏览..." Command="{Binding BrowseImageCommand}" />
+                        </Grid>
+                        <TextBlock Text="注意：为保护本机系统，固定磁盘和系统/引导磁盘已被强制过滤，不会出现在上方列表中。"
+                                   Style="{StaticResource CaptionText}"
+                                   Margin="150,8,0,0" />
+                    </StackPanel>
+
+                    <!-- 2D: UserDataBackup -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="{x:Type StackPanel}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedWorkflow}" Value="{x:Static models:AutoWorkflowKind.UserDataBackup}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="备份存放目录:" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{Binding SelectedBackupFolder, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                            <Button Grid.Column="2" Content="浏览..." Command="{Binding BrowseTargetFolderCommand}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Safe Defaults Summary -->
+                    <Border Style="{StaticResource ElevatedCardBorder}" Margin="0,14,0,0">
+                        <TextBlock Text="{Binding SafeDefaultsSummaryText}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 3: Risk Summary & Explicit Confirmation Gate -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <Border Style="{StaticResource StatusPill}" Margin="0,0,8,0">
+                            <TextBlock Text="步骤 3" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                        <TextBlock Text="安全风险确认与执行" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <Border Padding="12,10"
+                            CornerRadius="{DynamicResource ControlCornerRadius}"
+                            BorderThickness="1"
+                            Margin="0,0,0,12">
+                        <Border.Style>
+                            <Style TargetType="{x:Type Border}">
+                                <Setter Property="Background" Value="{DynamicResource WarningSubtleBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding RequiresConfirmationCheck}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource DangerSubtleBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding RiskSummaryText}"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </Border>
+
+                    <CheckBox Content="我已核对上方目标设备、分区与映像路径，确认授权执行此次写入操作"
+                              IsChecked="{Binding IsExplicitConfirmationChecked, Mode=TwoWay}"
+                              Visibility="{Binding RequiresConfirmationCheck, Converter={StaticResource BoolToVis}}"
+                              FontWeight="SemiBold"
+                              Margin="0,0,0,14" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button Grid.Column="0"
+                                Content="切换到完整专业模式"
+                                Command="{Binding SwitchToFullModeCommand}" />
+
+                        <Button Grid.Column="2"
+                                Content="预览操作计划"
+                                Command="{Binding PreviewPlanCommand}"
+                                Margin="0,0,10,0" />
+
+                        <Button Grid.Column="3"
+                                Content="{Binding ExecuteButtonText}"
+                                Command="{Binding ExecuteCommand}">
+                            <Button.Style>
+                                <Style TargetType="{x:Type Button}" BasedOn="{StaticResource PrimaryAccentButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding RequiresConfirmationCheck}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

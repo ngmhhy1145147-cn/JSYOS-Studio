@@ -1,0 +1,179 @@
+<UserControl x:Class="JsyOs.App.Views.Pages.WinPeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="{DynamicResource PagePadding}">
+        <StackPanel>
+            <!-- Header -->
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="一键进 PE" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="按“获取/选择 PE 资产 → 配置 BCD 启动参数 → 写入或回滚”三步快速完成维护引导配置" Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="高级选项 (PE Agent 注入与 GUID)..." Command="{Binding OpenWinPeAdvancedCommand}" Margin="0,0,10,0" />
+                    <Button Content="重新扫描本机 PE 资产" Command="{Binding DiscoverAssetsCommand}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Step 1: Select or Acquire WinPE Assets -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <Border Style="{StaticResource StepBadgeBorder}">
+                            <TextBlock Text="步骤 1" Style="{StaticResource StepBadgeText}" />
+                        </Border>
+                        <TextBlock Text="获取或选择本机 WinPE 启动资产" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <!-- Open-Source WinPE & WinRE Derivation -->
+                    <Border Style="{StaticResource ElevatedCardBorder}" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="125" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="开源 WinPE 渠道:" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1"
+                                          ItemsSource="{Binding OpenSourceWinPeCatalog}"
+                                          SelectedItem="{Binding SelectedOpenSourceWinPe}"
+                                          DisplayMemberPath="Title"
+                                          Margin="0,0,8,0" />
+                                <Button Grid.Column="2" Content="一键获取开源 WinPE" Style="{StaticResource PrimaryAccentButton}" Command="{Binding AcquireOpenSourceWinPeCommand}" Margin="0,0,8,0" />
+                                <Button Grid.Column="3" Content="从本机 Winre.wim 无损衍生" Command="{Binding DeriveLocalWinReCommand}" />
+                            </Grid>
+                            <TextBlock Text="{Binding AcquisitionStatusText}" Style="{StaticResource CaptionText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Discovered Local PE Assets -->
+                    <TextBlock Text="本机已探测的 PE 资产 (选中即自动填充下方路径):" Style="{StaticResource CaptionText}" Margin="0,0,0,6" />
+                    <ComboBox ItemsSource="{Binding DiscoveredAssets}"
+                              SelectedItem="{Binding SelectedAsset}"
+                              DisplayMemberPath="DisplayText"
+                              Margin="0,0,0,12" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="125" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="WinPE WIM 路径:" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding WimPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                        <Button Grid.Row="0" Grid.Column="2" Content="浏览 WIM..." Command="{Binding BrowseWimCommand}" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Boot SDI 路径:" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SdiPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                        <Button Grid.Row="2" Grid.Column="2" Content="浏览 SDI..." Command="{Binding BrowseSdiCommand}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 2: Configure BCD Boot Menu Options -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource StepBadgeBorder}">
+                                <TextBlock Text="步骤 2" Style="{StaticResource StepBadgeText}" />
+                            </Border>
+                            <TextBlock Text="配置 BCD 启动菜单并写入 (默认自动备份原 BCD)" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="高级选项 (PE Agent 注入与 GUID)..." Command="{Binding OpenWinPeAdvancedCommand}" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="125" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="启动菜单名称:" VerticalAlignment="Center" />
+                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding MenuLabel, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <TextBlock Grid.Row="0" Grid.Column="3" Text="引导模式:" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="0" Grid.Column="4" ItemsSource="{Binding BootModes}" SelectedItem="{Binding BootMode}" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="菜单超时 (0-60s):" VerticalAlignment="Center" />
+                        <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="4" Orientation="Horizontal">
+                            <Slider Width="200" Minimum="0" Maximum="60" Value="{Binding TimeoutSeconds}" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" />
+                            <TextBox Width="60" Margin="12,0,0,0" Text="{Binding TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Text="提示：如需无损复制并注入 JsyOsPeAgent.exe 或自定义 GUID，请点击右上角“高级选项...”。"
+                                       Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                        <Button Content="预览命令计划" Command="{Binding PreviewPlanCommand}" Margin="0,0,10,0" />
+                        <Button Content="写入 WinPE 启动项" Style="{StaticResource PrimaryAccentButton}" Command="{Binding ProvisionCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 3: Live BCD Entries & Rollback -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource StepBadgeBorder}">
+                                <TextBlock Text="步骤 3" Style="{StaticResource StepBadgeText}" />
+                            </Border>
+                            <TextBlock Text="当前 BCD 引导列表与一键回滚 (右键条目可复制 GUID / 移除)" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button Content="刷新列表" Command="{Binding RefreshBcdCommand}" Margin="0,0,8,0" />
+                            <Button Content="移除 / 回滚选中项" Style="{StaticResource DangerButton}" Command="{Binding RemoveEntryCommand}" />
+                        </StackPanel>
+                    </Grid>
+                    <DataGrid ItemsSource="{Binding BcdEntries}" SelectedItem="{Binding SelectedBcdEntry}" MaxHeight="260">
+                        <DataGrid.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="移除 / 回滚选中项" Command="{Binding RemoveEntryCommand}" />
+                                <Separator />
+                                <MenuItem Header="复制 GUID" Command="{Binding CopySelectedBcdGuidCommand}" />
+                                <MenuItem Header="刷新列表" Command="{Binding RefreshBcdCommand}" />
+                            </ContextMenu>
+                        </DataGrid.ContextMenu>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="标识符" Binding="{Binding Identifier}" Width="240" />
+                            <DataGridTextColumn Header="描述" Binding="{Binding Description}" Width="1.3*" />
+                            <DataGridTextColumn Header="类型" Binding="{Binding EntryType}" Width="125" />
+                            <DataGridTextColumn Header="PE" Binding="{Binding IsWinPe, Converter={StaticResource BoolToValidText}, ConverterParameter='WinPE|常规'}" Width="70" />
+                            <DataGridTextColumn Header="有效" Binding="{Binding AssetExistsOnDisk, Converter={StaticResource BoolToValidText}, ConverterParameter='有效|缺失'}" Width="70" />
+                            <DataGridTextColumn Header="映像路径" Binding="{Binding ReferencedAssetPath}" Width="1.7*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

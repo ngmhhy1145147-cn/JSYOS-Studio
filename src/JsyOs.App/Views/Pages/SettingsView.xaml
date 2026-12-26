@@ -1,0 +1,426 @@
+<UserControl x:Class="JsyOs.App.Views.Pages.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="{DynamicResource PagePadding}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="自定义设置" Style="{StaticResource PageTitle}" />
+                <TextBlock Text="{Binding SettingsFilePath, StringFormat=持久化配置文件: {0} (修改后点击“保存并立即应用”持久化)}"
+                           Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="恢复默认设置" Command="{Binding ResetDefaultsCommand}" Margin="0,0,10,0" />
+                <Button Content="保存并立即应用" Style="{StaticResource PrimaryAccentButton}" Command="{Binding SaveSettingsCommand}" />
+            </StackPanel>
+        </Grid>
+
+        <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+            <!-- Tab 1: Appearance & Mode -->
+            <TabItem Header="外观与模式">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="桌面风格与启动模式" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="320" />
+                                        <ColumnDefinition Width="24" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="12" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="14" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="UI 界面风格:" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Row="0" Grid.Column="1"
+                                              ItemsSource="{Binding AvailableThemes}"
+                                              SelectedValuePath="Theme"
+                                              SelectedValue="{Binding UiTheme, Mode=TwoWay}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <TextBlock Grid.Row="0" Grid.Column="3"
+                                               Text="支持 Windows 深色、Windows 浅色、紧凑经典及高对比度石墨 4 种风格即时切换。"
+                                               Style="{StaticResource CaptionText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="默认工作模式:" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Row="2" Grid.Column="1"
+                                              ItemsSource="{Binding AppModes}"
+                                              SelectedItem="{Binding PreferredMode}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="3"
+                                               Text="Full 为完整专业多页面模式；Auto 为简易自动引导模式（主界面亦可随时切换）。"
+                                               Style="{StaticResource CaptionText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+
+                                    <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4" Orientation="Horizontal">
+                                        <CheckBox Style="{StaticResource FluentToggleSwitch}" Content="启用 Windows 11 Mica 云母背景 (仅 Dark/Light 风格生效)" IsChecked="{Binding UseMicaBackdrop}" Margin="0,0,28,0" />
+                                        <CheckBox Style="{StaticResource FluentToggleSwitch}" Content="全局模拟演练模式 (Dry-Run)" IsChecked="{Binding DryRunMode}" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <TextBlock Text="4 种内置经典桌面风格说明" Style="{StaticResource SectionTitle}" Margin="0,0,0,10" />
+                                <ItemsControl ItemsSource="{Binding AvailableThemes}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource ElevatedCardBorder}" Margin="0,0,0,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="230" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Description}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Paths & Backup -->
+            <TabItem Header="路径与备份">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="工作与存储路径配置 (严格位于非 C: 盘工作区)" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="工作暂存根目录:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding WorkingDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="0" Grid.Column="2" Content="浏览..." Command="{Binding BrowseWorkingDirCommand}" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="镜像下载目录:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding DownloadDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="2" Grid.Column="2" Content="浏览..." Command="{Binding BrowseDownloadDirCommand}" />
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="系统备份默认目录:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding SystemBackupDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="4" Grid.Column="2" Content="浏览..." Command="{Binding BrowseSysBackupDirCommand}" />
+
+                                    <TextBlock Grid.Row="6" Grid.Column="0" Text="个人备份默认目录:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding UserBackupDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="6" Grid.Column="2" Content="浏览..." Command="{Binding BrowseUserBackupDirCommand}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="系统与个人数据备份默认策略" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="220" />
+                                        <ColumnDefinition Width="24" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="默认备份压缩级别:" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding CompressionModes}" SelectedItem="{Binding BackupCompression}" />
+                                    <CheckBox Grid.Column="3" Content="个人数据还原时默认覆盖已有同名文件" IsChecked="{Binding OverwriteExistingOnBackupRestore}" VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="默认个人数据附加备份目录 (ExtraUserBackupPaths)" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Button Content="添加目录..." Command="{Binding AddExtraBackupPathCommand}" Margin="0,0,8,0" />
+                                        <Button Content="移除选中" Command="{Binding RemoveExtraBackupPathCommand}" />
+                                    </StackPanel>
+                                </Grid>
+                                <ListBox ItemsSource="{Binding ExtraUserBackupPaths}"
+                                         SelectedItem="{Binding SelectedExtraBackupPath}"
+                                         MinHeight="80"
+                                         MaxHeight="150"
+                                         Background="{DynamicResource ControlFillBrush}"
+                                         Foreground="{DynamicResource TextPrimaryBrush}"
+                                         BorderBrush="{DynamicResource CardBorderBrush}"
+                                         BorderThickness="1" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 3: Default Deploy & Boot -->
+            <TabItem Header="默认部署与引导">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="WinPE 与 BCD 默认启动参数" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="默认自定义 PE WIM:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding CustomPeWimPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="0" Grid.Column="2" Content="浏览..." Command="{Binding BrowsePeWimCommand}" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="默认 Boot SDI:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding CustomBootSdiPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="2" Grid.Column="2" Content="浏览..." Command="{Binding BrowseBootSdiCommand}" />
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="BCD 菜单默认标签:" VerticalAlignment="Center" />
+                                    <Grid Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="75" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="95" />
+                                            <ColumnDefinition Width="165" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Text="{Binding BcdMenuLabel, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Column="2" Text="菜单超时 (秒):" VerticalAlignment="Center" />
+                                        <TextBox Grid.Column="3" Text="{Binding BcdTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Column="5" Text="默认引导模式:" VerticalAlignment="Center" />
+                                        <ComboBox Grid.Column="6" ItemsSource="{Binding BootModes}" SelectedItem="{Binding BcdBootMode}" />
+                                    </Grid>
+
+                                    <CheckBox Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="3"
+                                              Content="默认使用固定自定义 GUID (Loader / SDI)"
+                                              IsChecked="{Binding UseCustomBcdGuids}" />
+
+                                    <Grid Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="默认 Loader GUID:" VerticalAlignment="Center" />
+                                        <TextBox Grid.Column="1" Text="{Binding CustomLoaderGuid, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource AppMonoFontFamily}" />
+                                        <TextBlock Grid.Column="3" Text="默认 SDI GUID:" VerticalAlignment="Center" />
+                                        <TextBox Grid.Column="4" Text="{Binding CustomSdiGuid, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource AppMonoFontFamily}" />
+                                    </Grid>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="默认部署与下载引擎参数" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                <WrapPanel Margin="0,0,0,12">
+                                    <CheckBox Content="重装前自动导出驱动" IsChecked="{Binding ExportDriversBeforeReinstall}" Margin="0,0,22,8" />
+                                    <CheckBox Content="默认注入 autounattend.xml" IsChecked="{Binding InjectUnattendXml}" Margin="0,0,22,8" />
+                                    <CheckBox Content="注入 Win7 NVMe/USB3 驱动" IsChecked="{Binding InjectWin7NvmeUsb3}" Margin="0,0,22,8" />
+                                    <CheckBox Content="自动解锁 BitLocker" IsChecked="{Binding AutoUnlockBitLocker}" Margin="0,0,0,8" />
+                                </WrapPanel>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="140" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="下载并发线程 (1-16):" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding DownloadThreads, UpdateSourceTrigger=PropertyChanged}" />
+
+                                    <TextBlock Grid.Row="0" Grid.Column="3" Text="首选下载引擎:" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Row="0" Grid.Column="4" ItemsSource="{Binding DownloadEngines}" SelectedItem="{Binding PreferredDownloadEngine}" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="最低速度阈值 (KB/s):" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SpeedWatchdogMinKbps, UpdateSourceTrigger=PropertyChanged}" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="3" Text="停滞超时 (秒):" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="2" Grid.Column="4" Text="{Binding WatchdogTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="默认 VHDX 路径:" VerticalAlignment="Center" />
+                                    <Grid Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Text="{Binding LastVhdxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                        <Button Grid.Column="1" Content="浏览..." Command="{Binding BrowseLastVhdxCommand}" />
+                                    </Grid>
+
+                                    <TextBlock Grid.Row="6" Grid.Column="0" Text="远程目录覆盖 URL:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="4"
+                                             Text="{Binding CatalogUrl, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="可选 HTTPS JSON 目录地址；留空时使用本地 config\catalog.json" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <TextBlock Text="默认无人值守应答模板参数 (DefaultUnattend)" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                <WrapPanel Margin="0,0,0,10">
+                                    <CheckBox Content="绕过 Win11 TPM/RAM/SecureBoot" IsChecked="{Binding DefaultBypassWin11}" Margin="0,0,22,8" />
+                                    <CheckBox Content="跳过微软账号强制创建本地管理员" IsChecked="{Binding DefaultForceLocalAdmin}" Margin="0,0,22,8" />
+                                    <CheckBox Content="默认禁用遥测" IsChecked="{Binding DefaultDisableTelemetry}" Margin="0,0,22,8" />
+                                    <CheckBox Content="默认精简预装 Bloatware" IsChecked="{Binding DefaultRemoveBloatware}" Margin="0,0,0,8" />
+                                </WrapPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="95" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="默认管理员:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Text="{Binding DefaultAdminUsername, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Grid.Column="3" Text="默认计算机名:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="4" Text="{Binding DefaultComputerName, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Grid.Column="6" Text="默认区域:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="7" Text="{Binding DefaultLocale, UpdateSourceTrigger=PropertyChanged}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 4: External Tools Manager -->
+            <TabItem Header="外部工具管理">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <Border Style="{StaticResource CardBorder}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="外部加速与虚拟预览工具管理 (aria2c / wimlib-imagex / qemu-system-x86_64)" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="{Binding ToolStatusSummary}" Style="{StaticResource CaptionText}" Margin="0,3,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Content="检测全部工具" Style="{StaticResource PrimaryAccentButton}" Command="{Binding DetectAllToolsCommand}" Margin="0,0,8,0" />
+                                    <Button Content="按需下载 / 获取指引" Command="{Binding InstallOrGuideToolCommand}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <DataGrid ItemsSource="{Binding ExternalTools}" SelectedItem="{Binding SelectedExternalTool}" MaxHeight="180" Margin="0,0,0,14">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="工具名称" Binding="{Binding ExecutableName}" Width="165" />
+                                    <DataGridTextColumn Header="状态" Binding="{Binding IsAvailable, Converter={StaticResource BoolToValidText}, ConverterParameter='已就绪|未找到'}" Width="80" />
+                                    <DataGridTextColumn Header="解析路径" Binding="{Binding ResolvedPath}" Width="1.6*" />
+                                    <DataGridTextColumn Header="版本" Binding="{Binding VersionText}" Width="125" />
+                                    <DataGridTextColumn Header="来源" Binding="{Binding SourceHint}" Width="110" />
+                                    <DataGridTextColumn Header="官方下载指引" Binding="{Binding DownloadGuidanceUrl}" Width="1.4*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="10" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="10" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="10" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="aria2c.exe 路径:" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Aria2Path, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                <Button Grid.Row="0" Grid.Column="2" Content="浏览..." Command="{Binding BrowseAria2Command}" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="wimlib-imagex.exe 路径:" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding WimlibPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                <Button Grid.Row="2" Grid.Column="2" Content="浏览..." Command="{Binding BrowseWimlibCommand}" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="qemu-system-x86_64 路径:" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding QemuPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                <Button Grid.Row="4" Grid.Column="2" Content="浏览..." Command="{Binding BrowseQemuCommand}" />
+
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="OVMF UEFI 固件路径:" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding OvmfCodePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                <Button Grid.Row="6" Grid.Column="2" Content="浏览..." Command="{Binding BrowseOvmfCommand}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

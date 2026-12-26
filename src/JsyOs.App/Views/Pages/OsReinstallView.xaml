@@ -1,0 +1,330 @@
+<UserControl x:Class="JsyOs.App.Views.Pages.OsReinstallView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="{DynamicResource PagePadding}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,14">
+            <TextBlock Text="重装系统" Style="{StaticResource PageTitle}" />
+            <TextBlock Text="日常使用聚焦“选择/下载镜像 → 选定索引与目标分区 → 一键部署”，多源解析与应答编辑器收敛在高级选项窗口中"
+                       Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+        </StackPanel>
+
+        <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex}">
+            <!-- Tab 1: Catalog & Resumable Downloader -->
+            <TabItem Header="镜像目录与高速下载">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <!-- Step 1: Catalog Selection -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="170" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource StepBadgeBorder}">
+                                        <TextBlock Text="步骤 1" Style="{StaticResource StepBadgeText}" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="选择系统镜像目录 (分类筛选):" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <ComboBox Grid.Column="2" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}" />
+                                    <StackPanel Grid.Column="4" Orientation="Horizontal">
+                                        <Button Content="多源解析与高级下载..." Command="{Binding OpenDownloadAdvancedCommand}" Margin="0,0,8,0" />
+                                        <Button Content="官方下载门户" Command="{Binding OpenOfficialPortalCommand}" Margin="0,0,8,0" />
+                                        <Button Content="刷新目录" Command="{Binding LoadCatalogCommand}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <DataGrid ItemsSource="{Binding CatalogItems}" SelectedItem="{Binding SelectedCatalogItem}" MaxHeight="220">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="镜像标题" Binding="{Binding Title}" Width="2.2*" />
+                                        <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="105" />
+                                        <DataGridTextColumn Header="版本" Binding="{Binding Version}" Width="150" />
+                                        <DataGridTextColumn Header="架构" Binding="{Binding Architecture}" Width="70" />
+                                        <DataGridTextColumn Header="SHA-256 校验值" Binding="{Binding ExpectedSha256}" Width="1.5*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Step 2: Download Destination & Progress -->
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource StepBadgeBorder}">
+                                            <TextBlock Text="步骤 2" Style="{StaticResource StepBadgeText}" />
+                                        </Border>
+                                        <TextBlock Text="配置下载保存路径并开始断点下载" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="高级选项 (MCT/Fido/UUP/2s测速)..." Command="{Binding OpenDownloadAdvancedCommand}" />
+                                </Grid>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="130" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="直链 / Magnet URL:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                                             Text="{Binding CustomDownloadUrl, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="支持粘贴 HTTPS/HTTP 直链或 magnet:? 磁力链接；也可点击右上角从官方多源解析" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="保存目录:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding DownloadDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="2" Grid.Column="2" Content="浏览目录..." Command="{Binding BrowseDownloadDirCommand}" />
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="保存文件名:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding DownloadFileName, UpdateSourceTrigger=PropertyChanged}" />
+                                </Grid>
+
+                                <Border Style="{StaticResource ElevatedCardBorder}" Margin="0,14,0,0">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,6">
+                                            <TextBlock Text="{Binding DownloadStatusText}" Style="{StaticResource CaptionText}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding DownloadSpeedText}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                        </Grid>
+                                        <ProgressBar Value="{Binding DownloadPercentage, Mode=OneWay}" Maximum="100" Height="8" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                                    <Button Content="将已下载镜像导入本地部署" Command="{Binding UseDownloadedImageCommand}" Margin="0,0,10,0" />
+                                    <Button Content="取消下载" Style="{StaticResource DangerButton}" Command="{Binding CancelDownloadCommand}" Margin="0,0,10,0" />
+                                    <Button Content="开始下载 / 断点续传" Style="{StaticResource PrimaryAccentButton}" Command="{Binding StartDownloadCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Local Deployment -->
+            <TabItem Header="本地镜像部署与引导">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <!-- Step 1: Select & Inspect Image -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Border Style="{StaticResource StepBadgeBorder}">
+                                        <TextBlock Text="步骤 1" Style="{StaticResource StepBadgeText}" />
+                                    </Border>
+                                    <TextBlock Text="选择并解析系统镜像 (ISO / WIM / ESD / GHO — 右键索引行可直接预览计划)" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="镜像文件路径:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Text="{Binding LocalImagePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Column="2" Content="浏览镜像..." Command="{Binding BrowseLocalImageCommand}" Margin="0,0,8,0" />
+                                    <Button Grid.Column="3" Content="解析镜像索引" Style="{StaticResource PrimaryAccentButton}" Command="{Binding InspectImageCommand}" />
+                                </Grid>
+
+                                <TextBlock Text="{Binding ImageValidationMessage}"
+                                           Foreground="{Binding ImageIsValid, Converter={StaticResource BoolToSemanticBrush}, ConverterParameter=Warn}"
+                                           Margin="0,0,0,8" TextWrapping="Wrap" />
+
+                                <DataGrid ItemsSource="{Binding ImageIndexes}" SelectedItem="{Binding SelectedImageIndex}" MaxHeight="200">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="预览 PE 准备计划" Command="{Binding PreviewDeployPlanCommand}" />
+                                            <MenuItem Header="预览无重启直装计划" Command="{Binding PreviewDirectDeployCommand}" />
+                                        </ContextMenu>
+                                    </DataGrid.ContextMenu>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="索引" Binding="{Binding Index}" Width="60" />
+                                        <DataGridTextColumn Header="映像名称" Binding="{Binding Name}" Width="1.5*" />
+                                        <DataGridTextColumn Header="版本 (Edition)" Binding="{Binding Edition}" Width="130" />
+                                        <DataGridTextColumn Header="架构" Binding="{Binding Architecture}" Width="80" />
+                                        <DataGridTextColumn Header="展开大小" Binding="{Binding TotalBytes, Converter={StaticResource BytesToHumanSize}}" Width="110" />
+                                        <DataGridTextColumn Header="创建时间" Binding="{Binding CreatedTime}" Width="150" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Step 2: Target Partition & Essential Options -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource StepBadgeBorder}">
+                                            <TextBlock Text="步骤 2" Style="{StaticResource StepBadgeText}" />
+                                        </Border>
+                                        <TextBlock Text="选定目标分区与常用部署选项" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="定制应答与高级部署..." Command="{Binding OpenDeployAdvancedCommand}" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="目标系统分区:" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding TargetVolumes}" SelectedItem="{Binding SelectedTargetVolume}" />
+                                </Grid>
+
+                                <WrapPanel Margin="0,0,0,10">
+                                    <CheckBox Content="重装前自动导出本机驱动" IsChecked="{Binding ExportDrivers}" Margin="0,0,24,6" />
+                                    <CheckBox Content="注入默认无人值守应答 (autounattend.xml)" IsChecked="{Binding InjectUnattend}" Margin="0,0,24,6" />
+                                </WrapPanel>
+
+                                <Border Style="{StaticResource ElevatedCardBorder}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding UnattendSummaryText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <Button Grid.Column="1" Content="预览 XML" Command="{Binding PreviewUnattendCommand}" Margin="12,0,0,0" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Step 3: Execute Deployment -->
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Border Style="{StaticResource StepBadgeBorder}">
+                                        <TextBlock Text="步骤 3" Style="{StaticResource StepBadgeText}" />
+                                    </Border>
+                                    <TextBlock Text="预览计划并执行部署 (覆盖当前 C: 盘请选 PE 离线重装，部署第二分区可选无重启直装)" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                                    <Button Content="预览 PE 准备计划" Command="{Binding PreviewDeployPlanCommand}" Margin="0,0,8,0" />
+                                    <Button Content="准备 PE 离线重装" Command="{Binding PrepareDeploymentCommand}" Margin="0,0,14,0" />
+                                    <Button Content="预览无重启直装计划" Command="{Binding PreviewDirectDeployCommand}" Margin="0,0,8,0" />
+                                    <Button Content="无重启直接部署到目标分区" Style="{StaticResource PrimaryAccentButton}" Command="{Binding ExecuteDirectDeployCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 3: VHDX Native Boot -->
+            <TabItem Header="VHDX 原生启动安装与管理">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Border Style="{StaticResource StepBadgeBorder}">
+                                        <TextBlock Text="步骤 1" Style="{StaticResource StepBadgeText}" />
+                                    </Border>
+                                    <TextBlock Text="一键创建动态扩展 VHDX 并安装 Windows 原生启动" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="使用“本地镜像部署”标签页中所选镜像、索引及应答配置，在 GPT 磁盘 NTFS 分区创建独立 .vhdx 并注册 BCD 启动项。"
+                                           Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="135" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="10" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="目标 .vhdx 路径:" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding VhdxFilePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                    <Button Grid.Row="0" Grid.Column="2" Content="选择路径..." Command="{Binding BrowseVhdxSavePathCommand}" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="启动菜单名称:" VerticalAlignment="Center" />
+                                    <Grid Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="125" />
+                                            <ColumnDefinition Width="90" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Text="{Binding VhdxBootMenuLabel, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Column="2" Text="最大容量 (GB):" VerticalAlignment="Center" />
+                                        <TextBox Grid.Column="3" Text="{Binding VhdxMaxSizeGb, UpdateSourceTrigger=PropertyChanged}" />
+                                    </Grid>
+
+                                    <CheckBox Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3"
+                                              Content="安装完成后将此 VHDX 设为下次一次性启动项 (/bootsequence)"
+                                              IsChecked="{Binding VhdxSetOneTimeBoot}" />
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                                    <Button Content="预览 VHDX 安装计划" Command="{Binding PreviewVhdxInstallCommand}" Margin="0,0,10,0" />
+                                    <Button Content="一键安装 VHDX 原生启动" Style="{StaticResource PrimaryAccentButton}" Command="{Binding InstallVhdxCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource StepBadgeBorder}">
+                                            <TextBlock Text="步骤 2" Style="{StaticResource StepBadgeText}" />
+                                        </Border>
+                                        <TextBlock Text="已注册的 VHDX 原生启动项管理与一键卸载" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <CheckBox Content="卸载时同步删除 .vhdx 文件" IsChecked="{Binding DeleteVhdxFileOnUninstall}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        <Button Content="刷新发现 VHDX" Command="{Binding DiscoverVhdxEntriesCommand}" Margin="0,0,8,0" />
+                                        <Button Content="一键卸载选中 VHDX" Style="{StaticResource DangerButton}" Command="{Binding RemoveVhdxEntryCommand}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <DataGrid ItemsSource="{Binding VhdxEntries}" SelectedItem="{Binding SelectedVhdxEntry}" MaxHeight="240">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="BCD GUID" Binding="{Binding BcdGuid}" Width="245" />
+                                        <DataGridTextColumn Header="菜单名称" Binding="{Binding Description}" Width="1.3*" />
+                                        <DataGridTextColumn Header="VHDX 磁盘路径" Binding="{Binding VhdxFilePath}" Width="2*" />
+                                        <DataGridTextColumn Header="文件存在" Binding="{Binding FileExists, Converter={StaticResource BoolToValidText}, ConverterParameter='存在|缺失'}" Width="80" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>
