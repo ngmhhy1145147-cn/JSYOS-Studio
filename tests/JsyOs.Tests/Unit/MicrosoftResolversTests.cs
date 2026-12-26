@@ -281,6 +281,266 @@ public sealed class MicrosoftResolversTests
         Assert.Empty(emptyPkg.Files);
     }
 
+    [Fact]
+    public void MctProductsXmlResolver_BuildMirrorUrls_RestrictsFileStreamingMirrors_AndPreservesPrssSynthesis()
+    {
+        using var scope = new TempTestScope(nameof(MctProductsXmlResolver_BuildMirrorUrls_RestrictsFileStreamingMirrors_AndPreservesPrssSynthesis));
+
+        const string deliveryUrl = "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/12345678-1234-1234-1234-1234567890ab/26100.1742.x64.zh-cn.esd";
+        string deliveryXml = $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <MCT>
+              <Catalogs>
+                <Catalog version="24H2">
+                  <PublishedMedia>
+                    <Files>
+                      <File id="win11-delivery-zhcn">
+                        <FileName>26100.1742.x64.zh-cn.esd</FileName>
+                        <LanguageCode>zh-cn</LanguageCode>
+                        <Architecture>amd64</Architecture>
+                        <Edition>Professional</Edition>
+                        <Size>4600000000</Size>
+                        <Sha1>0123456789abcdef0123456789abcdef01234567</Sha1>
+                        <FilePath>{deliveryUrl}</FilePath>
+                      </File>
+                    </Files>
+                  </PublishedMedia>
+                </Catalog>
+              </Catalogs>
+            </MCT>
+            """;
+
+        var resolver = new MctProductsXmlResolver(log: scope.Log);
+        var deliveryCandidates = resolver.ParseProductsXml(deliveryXml);
+        var delivery = Assert.Single(deliveryCandidates);
+
+        var singleUrl = Assert.Single(delivery.MirrorUrls);
+        Assert.Equal(deliveryUrl, singleUrl);
+        Assert.DoesNotContain(delivery.MirrorUrls, u => u.Contains("tlu.dl.delivery.mp.microsoft.com", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(delivery.MirrorUrls, u => u.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(delivery.MirrorUrls, u => u.Contains("software-static.download.prss.microsoft.com", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(delivery.MirrorUrls, u => u.Contains("software.download.prss.microsoft.com", StringComparison.OrdinalIgnoreCase));
+
+        // Non-filestreaming PRSS URL keeps cross-CDN synthesis
+        const string prssUrl = "https://software-static.download.prss.microsoft.com/dbazure/988969d5/Win11_24H2_Chinese_Simplified_x64.iso";
+        string prssXml = $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <MCT>
+              <Catalogs>
+                <Catalog version="24H2">
+                  <PublishedMedia>
+                    <Files>
+                      <File id="win11-prss-zhcn">
+                        <FileName>Win11_24H2_Chinese_Simplified_x64.iso</FileName>
+                        <LanguageCode>zh-cn</LanguageCode>
+                        <Architecture>amd64</Architecture>
+                        <Edition>Professional</Edition>
+                        <Size>5200000000</Size>
+                        <FilePath>{prssUrl}</FilePath>
+                      </File>
+                    </Files>
+                  </PublishedMedia>
+                </Catalog>
+              </Catalogs>
+            </MCT>
+            """;
+
+        var prssCandidate = Assert.Single(resolver.ParseProductsXml(prssXml));
+        Assert.Equal(prssUrl, prssCandidate.MirrorUrls[0]);
+        Assert.Contains(prssCandidate.MirrorUrls, u => u.Contains("software.download.prss.microsoft.com", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(prssCandidate.MirrorUrls, u => u.Contains("dl.delivery.mp.microsoft.com", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task OnlineImageResolver_ResolvesMctCatalogItemsWithHonestFallback_HandlesWafIsoFallback_AndSeparatesMultiFileUup()
+    {
+        using var scope = new TempTestScope(nameof(OnlineImageResolver_ResolvesMctCatalogItemsWithHonestFallback_HandlesWafIsoFallback_AndSeparatesMultiFileUup));
+
+        const string win11MctXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <MCT>
+              <Catalogs>
+                <Catalog version="25H2">
+                  <PublishedMedia>
+                    <Files>
+                      <File id="mct-win11-25h2-pro-zhcn">
+                        <FileName>26200.5001.250901-1200.ge_release_svc_refresh_CLIENTCONSUMER_RET_x64FRE_zh-cn.esd</FileName>
+                        <LanguageCode>zh-cn</LanguageCode>
+                        <Architecture>amd64</Architecture>
+                        <Edition>Professional</Edition>
+                        <Size>4712345678</Size>
+                        <Sha1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</Sha1>
+                        <FilePath>http://dl.delivery.mp.microsoft.com/filestreamingservice/files/11111111-1111-1111-1111-111111111111/26200.5001.x64.zh-cn.esd</FilePath>
+                      </File>
+                    </Files>
+                  </PublishedMedia>
+                </Catalog>
+              </Catalogs>
+            </MCT>
+            """;
+
+        const string win10MctXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <MCT>
+              <Catalogs>
+                <Catalog version="22H2">
+                  <PublishedMedia>
+                    <Files>
+                      <File id="mct-win10-22h2-pro-zhcn">
+                        <FileName>19045.5011.241001-1000.vb_release_svc_refresh_CLIENTCONSUMER_RET_x64FRE_zh-cn.esd</FileName>
+                        <LanguageCode>zh-cn</LanguageCode>
+                        <Architecture>amd64</Architecture>
+                        <Edition>Professional</Edition>
+                        <Size>3812345678</Size>
+                        <Sha1>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</Sha1>
+                        <FilePath>http://dl.delivery.mp.microsoft.com/filestreamingservice/files/22222222-2222-2222-2222-222222222222/19045.5011.x64.zh-cn.esd</FilePath>
+                      </File>
+                    </Files>
+                  </PublishedMedia>
+                </Catalog>
+              </Catalogs>
+            </MCT>
+            """;
+
+        var mctHandler = new StubHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri?.AbsoluteUri ?? string.Empty;
+            if (url.Contains("LinkId=2156292", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(win11MctXml, Encoding.UTF8, "application/xml") };
+            }
+            if (url.Contains("LinkId=841361", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(win10MctXml, Encoding.UTF8, "application/xml") };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var wafIsoHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+        var multiFileUupHandler = new StubHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri?.AbsoluteUri ?? string.Empty;
+            if (url.Contains("/listid.php", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse("""
+                    {
+                      "response": {
+                        "builds": [
+                          {
+                            "uuid": "uup-26h2-multi",
+                            "title": "Windows 11 26H2 (26300.1) amd64",
+                            "build": "26300.1",
+                            "arch": "amd64",
+                            "created": 1760000000
+                          }
+                        ]
+                      }
+                    }
+                    """);
+            }
+            if (url.Contains("/get.php", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse("""
+                    {
+                      "response": {
+                        "updateTitle": "Windows 11 26H2 (26300.1) amd64",
+                        "arch": "amd64",
+                        "build": "26300.1",
+                        "files": {
+                          "Core_zh-cn.esd": { "size": "1000", "sha1": "1111111111111111111111111111111111111111", "url": "https://uup.mock/core.esd" },
+                          "Pro_zh-cn.esd": { "size": "2000", "sha1": "2222222222222222222222222222222222222222", "url": "https://uup.mock/pro.esd" }
+                        }
+                      }
+                    }
+                    """);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var mctResolver = new MctProductsXmlResolver(mctHandler, scope.Log);
+        var isoResolverWaf = new MicrosoftIsoApiResolver(wafIsoHandler, scope.Log);
+        var uupResolver = new UupDumpResolver(multiFileUupHandler, "https://uup.mock.local", scope.Log);
+
+        var online = new OnlineImageResolver(mctResolver, isoResolverWaf, uupResolver, scope.Log);
+
+        // 1. Recommended Win11 & Win10 ESDs resolve despite ISO API 403 WAF
+        var win11List = await online.FetchRecommendedImagesAsync("Windows 11", "zh-cn");
+        var win11Item = Assert.Single(win11List);
+        Assert.Equal("mct-win11-25h2-pro-zhcn", win11Item.Id);
+        Assert.StartsWith("http://dl.delivery.mp.microsoft.com/filestreamingservice/", win11Item.MirrorUrls[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(online.LastDiagnostics, d => d.Contains("WAF", StringComparison.OrdinalIgnoreCase));
+
+        var win10List = await online.FetchRecommendedImagesAsync("Windows 10", "zh-cn");
+        var win10Item = Assert.Single(win10List);
+        Assert.Equal("mct-win10-22h2-pro-zhcn", win10Item.Id);
+
+        // 2. Load real config\catalog.json and verify empty DirectDownloadUrl items resolve cleanly
+        var catalogService = new CatalogService(AppPaths.CatalogFilePath, log: scope.Log, subscriptionService: null, onlineResolver: online);
+        var catalog = await catalogService.LoadCatalogAsync();
+
+        CatalogItem cat26h2 = Assert.Single(catalog, i => i.Id == "win11-26h2-x64-zhcn");
+        CatalogItem cat25h2 = Assert.Single(catalog, i => i.Id == "win11-25h2-x64-zhcn");
+        CatalogItem catWin10 = Assert.Single(catalog, i => i.Id == "win10-22h2-x64-zhcn");
+
+        // 26H2 not in mocked MCT -> honest GA fallback to 25H2 with explicit fallback label
+        ResolvedDownloadCandidate? resolved26h2 = await online.ResolveCatalogItemAsync(cat26h2);
+        Assert.NotNull(resolved26h2);
+        Assert.Equal("25H2", resolved26h2!.Version);
+        Assert.Contains("25H2", resolved26h2.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("26H2", resolved26h2.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("http://dl.delivery.mp.microsoft.com/filestreamingservice/", resolved26h2.MirrorUrls[0], StringComparison.OrdinalIgnoreCase);
+
+        // 25H2 exact match & CatalogService.ResolveItemOnlineAsync wiring
+        CatalogItem filled25h2 = await catalogService.ResolveItemOnlineAsync(cat25h2);
+        Assert.False(string.IsNullOrWhiteSpace(filled25h2.DirectDownloadUrl));
+        Assert.Equal("25H2", filled25h2.Version);
+        Assert.Equal(4712345678L, filled25h2.ExpectedSizeBytes);
+
+        // Win10 22H2 exact match
+        ResolvedDownloadCandidate? resolvedWin10 = await online.ResolveCatalogItemAsync(catWin10);
+        Assert.NotNull(resolvedWin10);
+        Assert.Equal("22H2", resolvedWin10!.Version);
+        Assert.Contains("19045", resolvedWin10.MirrorUrls[0], StringComparison.OrdinalIgnoreCase);
+
+        // 3. Multi-file UUP dump separation: IsMultiFileUupSet is true, and FetchRecommendedImagesAsync never masquerades UUP files as single deployable ESD/ISO
+        UupPackageResult uupPkg = await online.GetUupPackageAsync("uup-26h2-multi");
+        Assert.True(UupDumpResolver.IsMultiFileUupSet(uupPkg));
+
+        var emptyMct = new MctProductsXmlResolver(new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)), scope.Log);
+        var uupOnlyOnline = new OnlineImageResolver(emptyMct, isoResolverWaf, uupResolver, scope.Log);
+        var uupOnlyCandidates = await uupOnlyOnline.FetchRecommendedImagesAsync("Windows 11", "zh-cn");
+        Assert.Empty(uupOnlyCandidates);
+        Assert.Contains(uupOnlyOnline.LastDiagnostics, d => d.Contains("多文件 UUP", StringComparison.Ordinal));
+
+        // 4. WAF-resilient MicrosoftIsoApiResolver fallback when MCT is unavailable and ISO API succeeds
+        var okIsoHandler = new StubHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri?.AbsoluteUri ?? string.Empty;
+            if (url.Contains("/software-download/windows11", StringComparison.OrdinalIgnoreCase))
+            {
+                return HtmlResponse("<select id=\"product-edition\"><option value=\"3113\">Windows 11</option></select>");
+            }
+            if (url.Contains("getskuinformationbyproductedition", StringComparison.OrdinalIgnoreCase))
+            {
+                return HtmlResponse("<select id=\"product-languages\"><option value='{\"id\":\"19548\",\"language\":\"Chinese (Simplified)\"}'>Chinese</option></select>");
+            }
+            if (url.Contains("GetProductDownloadLinksBySku", StringComparison.OrdinalIgnoreCase))
+            {
+                return HtmlResponse("<a href=\"https://software.download.prss.microsoft.com/pr/Win11_25H2_Chinese_Simplified_x64.iso?t=ok\">Win11 ISO</a>");
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        var fallbackOnline = new OnlineImageResolver(emptyMct, new MicrosoftIsoApiResolver(okIsoHandler, scope.Log), uupResolver, scope.Log);
+        var isoFallbackList = await fallbackOnline.FetchRecommendedImagesAsync("Windows 11", "zh-cn");
+        var isoCand = Assert.Single(isoFallbackList);
+        Assert.Equal(DownloadSourceKind.MicrosoftIsoApi, isoCand.SourceKind);
+        Assert.Contains("Win11_25H2_Chinese_Simplified_x64.iso", isoCand.MirrorUrls[0], StringComparison.OrdinalIgnoreCase);
+
+        ResolvedDownloadCandidate? catalogIsoFallback = await fallbackOnline.ResolveCatalogItemAsync(cat26h2);
+        Assert.NotNull(catalogIsoFallback);
+        Assert.Equal(DownloadSourceKind.MicrosoftIsoApi, catalogIsoFallback!.SourceKind);
+    }
+
     private static HttpResponseMessage HtmlResponse(string html) =>
         new(HttpStatusCode.OK) { Content = new StringContent(html, Encoding.UTF8, "text/html") };
 

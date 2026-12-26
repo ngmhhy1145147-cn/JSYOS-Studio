@@ -317,6 +317,282 @@ public sealed class PeAgentAndPatcherTests
     }
 
     [Fact]
+    public void MergeWinpeshlIni_StripsLaunchAppRecenv_AndAddsCmdFallbackWhenAbsent()
+    {
+        string winReIni = """
+            [LaunchApp]
+            AppPath=X:\sources\recovery\recenv.exe
+            """;
+
+        string merged = WinPePatcherService.MergeWinpeshlIni(winReIni);
+        string[] lines = merged.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal("[LaunchApps]", lines[0]);
+        Assert.Equal(@"%SYSTEMROOT%\System32\wpeinit.exe", lines[1]);
+        Assert.Equal(@"%SYSTEMROOT%\System32\JsyOsPeAgent.exe", lines[2]);
+        Assert.Equal(@"%SYSTEMROOT%\System32\cmd.exe", lines[3]);
+        Assert.DoesNotContain(lines, l => l.Contains("recenv.exe", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(lines, l => l.Equals("[LaunchApp]", StringComparison.OrdinalIgnoreCase));
+
+        // When [LaunchApps] already contains custom apps + cmd.exe, preserve them without duplicating cmd.exe
+        string withCmd = """
+            [LaunchApps]
+            %SYSTEMROOT%\System32\custom_tool.exe
+            %SYSTEMROOT%\System32\cmd.exe
+            """;
+        string mergedWithCmd = WinPePatcherService.MergeWinpeshlIni(withCmd);
+        string[] cmdLines = mergedWithCmd.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(@"%SYSTEMROOT%\System32\JsyOsPeAgent.exe", cmdLines[2]);
+        Assert.Equal(@"%SYSTEMROOT%\System32\custom_tool.exe", cmdLines[3]);
+        Assert.Single(cmdLines, l => l.EndsWith("cmd.exe", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task PeAgent_BackupModeDryRun_AllowsNonExistentDestWim_RejectsSamePartition_AndParsesTrailingFields()
+    {
+        string agentExe = Path.Combine(AppPaths.RootDir, "app", "JsyOsPeAgent.exe");
+        Assert.True(File.Exists(agentExe), $"Expected built native agent at {agentExe}");
+
+        using var scope = new TempTestScope(nameof(PeAgent_BackupModeDryRun_AllowsNonExistentDestWim_RejectsSamePartition_AndParsesTrailingFields));
+
+        var resolver = new DiskGuidResolver(scope.Log);
+        IReadOnlyList<DiskPartitionGuidInfo> all = await resolver.GetAllPartitionGuidsAsync();
+        var gptVolumes = all
+            .Where(p => p.PartitionStyle == PartitionStyle.Gpt &&
+                        !string.IsNullOrWhiteSpace(p.DriveLetter) &&
+                        !string.IsNullOrWhiteSpace(p.DiskGuid) &&
+                        !string.IsNullOrWhiteSpace(p.PartitionGuid))
+            .ToList();
+
+        if (gptVolumes.Count < 2)
+        {
+            return;
+        }
+
+        DiskPartitionGuidInfo srcVol = gptVolumes[0];
+        DiskPartitionGuidInfo dstVol = gptVolumes.First(p => !p.VolumeGuidPath.Equals(srcVol.VolumeGuidPath, StringComparison.OrdinalIgnoreCase));
+
+        // 1. mode=backup with non-existent destination .wim and trailing OOBE/tweak JSON fields succeeds in --dry-run
+        string nonExistentRelPath = $"\\__jsyos_nonexistent_{Guid.NewGuid():N}\\backup_test.wim";
+        var backupManifest = new PeTaskManifest(
+            SchemaVersion: 1,
+            TaskId: "test-backup-dryrun-01",
+            Mode: "backup",
+            CreatedUtc: DateTime.UtcNow,
+            CountdownSeconds: 0,
+            TargetDiskGuid: srcVol.DiskGuid,
+            TargetPartitionGuid: srcVol.PartitionGuid,
+            TargetDiskNumber: srcVol.DiskNumber,
+            TargetPartitionNumber: srcVol.PartitionNumber,
+            TargetPartitionOffsetBytes: srcVol.OffsetBytes,
+            TargetFallbackDrive: srcVol.DriveLetter,
+            FormatTargetBeforeApply: false,
+            FormatFileSystem: "NTFS",
+            SourceDiskGuid: string.Empty,
+            SourcePartitionGuid: string.Empty,
+            SourceImageRelativePath: string.Empty,
+            SourceImageFallbackPath: string.Empty,
+            ImageIndex: 1,
+            EspDiskGuid: null,
+            EspPartitionGuid: null,
+            DriversRelativePath: null,
+            UnattendRelativePath: null,
+            BootRepairMode: null,
+            AutoRebootAfterComplete: false,
+            RemoveTempPeEntryOnComplete: false,
+            PeBcdLoaderGuid: null,
+            PeBcdSdiGuid: null,
+            BackupDestinationDiskGuid: dstVol.DiskGuid,
+            BackupDestinationPartitionGuid: dstVol.PartitionGuid,
+            BackupDestinationRelativePath: nonExistentRelPath,
+            BackupCompression: "max",
+            BackupImageName: "JSYOS_Test_Backup",
+            WifiProfilesRelativePath: @"\wifibackup",
+            SkipOobeStraightToDesktop: true,
+            BypassWin11Requirements: true,
+            ClassicContextMenu: true,
+            DisableTelemetry: true,
+            RemoveBloatware: true,
+            DisableDefender: true);
+
+        string backupTaskFile = scope.SubPath("pe_task_backup.json");
+        await File.WriteAllTextAsync(backupTaskFile, JsonSerializer.Serialize(backupManifest, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        }), new UTF8Encoding(false));
+
+        ProcessResult backupDryRes = await scope.Runner.RunAsync(agentExe, $"--dry-run --task \"{backupTaskFile}\"");
+        Assert.Equal(0, backupDryRes.ExitCode);
+        Assert.Contains("mode=backup", backupDryRes.StandardOutput, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("backup_test.wim", backupDryRes.StandardOutput, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Compress=max", backupDryRes.StandardOutput, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[DRY-RUN]", backupDryRes.StandardOutput, StringComparison.Ordinal);
+
+        // 2. Same-partition backup rejection (BackupDestination == Target)
+        var samePartBackup = backupManifest with
+        {
+            BackupDestinationDiskGuid = srcVol.DiskGuid,
+            BackupDestinationPartitionGuid = srcVol.PartitionGuid
+        };
+        string samePartTaskFile = scope.SubPath("pe_task_backup_same_part.json");
+        await File.WriteAllTextAsync(samePartTaskFile, JsonSerializer.Serialize(samePartBackup, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        }), new UTF8Encoding(false));
+
+        ProcessResult samePartRes = await scope.Runner.RunAsync(agentExe, $"--dry-run --task \"{samePartTaskFile}\"");
+        Assert.NotEqual(0, samePartRes.ExitCode);
+        Assert.Contains("Safety guard blocked", samePartRes.StandardError, StringComparison.OrdinalIgnoreCase);
+
+        // 3. Setup mode with trailing OOBE/tweak JSON fields parses cleanly in --dry-run
+        string fakeWim = scope.SubPath("setup_install.wim");
+        await File.WriteAllBytesAsync(fakeWim, new byte[] { 0x4D, 0x53, 0x57, 0x49, 0x4D });
+        DiskPartitionGuidInfo setupSource = gptVolumes.FirstOrDefault(p => p.DriveLetter.Equals("G:", StringComparison.OrdinalIgnoreCase)) ?? srcVol;
+        DiskPartitionGuidInfo setupTarget = gptVolumes.First(p => !p.VolumeGuidPath.Equals(setupSource.VolumeGuidPath, StringComparison.OrdinalIgnoreCase));
+
+        string setupSrcRoot = setupSource.DriveLetter + "\\";
+        string setupRel = fakeWim.StartsWith(setupSrcRoot, StringComparison.OrdinalIgnoreCase)
+            ? "\\" + fakeWim[setupSrcRoot.Length..]
+            : string.Empty;
+
+        var setupTrailingManifest = backupManifest with
+        {
+            TaskId = "test-setup-trailing-01",
+            Mode = "setup",
+            TargetDiskGuid = setupTarget.DiskGuid,
+            TargetPartitionGuid = setupTarget.PartitionGuid,
+            TargetDiskNumber = setupTarget.DiskNumber,
+            TargetPartitionNumber = setupTarget.PartitionNumber,
+            TargetPartitionOffsetBytes = setupTarget.OffsetBytes,
+            TargetFallbackDrive = setupTarget.DriveLetter,
+            SourceDiskGuid = setupSource.DiskGuid,
+            SourcePartitionGuid = setupSource.PartitionGuid,
+            SourceImageRelativePath = setupRel,
+            SourceImageFallbackPath = fakeWim,
+            BootRepairMode = "UEFI",
+            BackupDestinationDiskGuid = null,
+            BackupDestinationPartitionGuid = null,
+            BackupDestinationRelativePath = null
+        };
+        string setupTaskFile = scope.SubPath("pe_task_setup_trailing.json");
+        await File.WriteAllTextAsync(setupTaskFile, JsonSerializer.Serialize(setupTrailingManifest, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        }), new UTF8Encoding(false));
+
+        ProcessResult setupDryRes = await scope.Runner.RunAsync(agentExe, $"--dry-run --task \"{setupTaskFile}\"");
+        Assert.Equal(0, setupDryRes.ExitCode);
+        Assert.Contains("[DRY-RUN]", setupDryRes.StandardOutput, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OneClickWinPeService_PreviewAndExecute_HandlesDryRunDerivePatchBootSequenceAndReboot()
+    {
+        using var scope = new TempTestScope(nameof(OneClickWinPeService_PreviewAndExecute_HandlesDryRunDerivePatchBootSequenceAndReboot));
+        string workDir = scope.SubPath("workspace");
+        string peDir = Path.Combine(workDir, "pe");
+        Directory.CreateDirectory(workDir);
+
+        string fakeAgent = scope.SubPath("JsyOsPeAgent.exe");
+        await File.WriteAllBytesAsync(fakeAgent, new byte[] { 0x4D, 0x5A });
+
+        var spyAcq = new SpyWinPeAcquisitionService();
+        var spyPatcher = new SpyWinPePatcherService();
+        var spyWinPe = new SpyWinPeProvisionService();
+        var spyPower = new SpyPowerService();
+
+        var service = new OneClickWinPeService(spyAcq, spyPatcher, spyWinPe, spyPower, scope.Log);
+        var req = new OneClickWinPeRequest(
+            WorkspaceDirectory: workDir,
+            PeAgentExePath: fakeAgent,
+            MenuLabel: "JSYOS 一键维护 PE",
+            TimeoutSeconds: 5,
+            ForceRebuildPatchedPe: false,
+            RebootImmediately: true);
+
+        // 1. Preview + Dry-Run when no patched PE exists yet
+        OperationPlan plan = await service.PreviewEnterWinPeAsync(req);
+        Assert.True(plan.CanExecute);
+        Assert.Contains(plan.PlannedCommands, c => c.Contains("DeriveFromLocalWinReAsync", StringComparison.Ordinal));
+        Assert.Contains(plan.PlannedCommands, c => c.Contains("/bootsequence", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(plan.PlannedCommands, c => c.Contains("shutdown.exe /r", StringComparison.OrdinalIgnoreCase));
+
+        OperationResult dryRes = await service.EnterWinPeAsync(req, dryRun: true);
+        Assert.True(dryRes.Success);
+        Assert.Equal(0, spyAcq.DeriveCalls);
+        Assert.Equal(0, spyPatcher.PatchCalls);
+        Assert.Equal(0, spyWinPe.ProvisionCalls);
+        Assert.Equal(0, spyPower.RebootCalls);
+
+        // 2. Live run derives WinRE, patches PE, provisions OneTimeBootSequence, and triggers reboot
+        OperationResult liveRebootRes = await service.EnterWinPeAsync(req, dryRun: false);
+        Assert.True(liveRebootRes.Success, liveRebootRes.ErrorDetail);
+        Assert.Equal(1, spyAcq.DeriveCalls);
+        Assert.Equal(1, spyPatcher.PatchCalls);
+        Assert.Equal(1, spyWinPe.ProvisionCalls);
+        Assert.Equal(BcdBootMode.OneTimeBootSequence, spyWinPe.LastProvisionRequest!.BootMode);
+        Assert.Equal(Path.Combine(peDir, "jsyos_pe_patched.wim"), spyWinPe.LastProvisionRequest.WimPath);
+        Assert.Equal(1, spyPower.RebootCalls);
+
+        // 3. Second live run with up-to-date patched PE and RebootImmediately=false reuses PE and skips reboot
+        var noRebootReq = req with { RebootImmediately = false };
+        OperationResult liveReuseRes = await service.EnterWinPeAsync(noRebootReq, dryRun: false);
+        Assert.True(liveReuseRes.Success, liveReuseRes.ErrorDetail);
+        Assert.Equal(1, spyAcq.DeriveCalls);
+        Assert.Equal(1, spyPatcher.PatchCalls);
+        Assert.Equal(2, spyWinPe.ProvisionCalls);
+        Assert.Equal(1, spyPower.RebootCalls);
+
+        // 4. Embedded manifest build writes manifest.state == "embedded", and subsequent call with EmbeddedTaskManifest=null must rebuild clean
+        string stateFile = Path.Combine(peDir, "jsyos_pe_patched.wim.manifest.state");
+        Assert.True(File.Exists(stateFile));
+        Assert.Equal("clean", (await File.ReadAllTextAsync(stateFile)).Trim());
+
+        var embeddedManifest = new PeTaskManifest(
+            SchemaVersion: 1,
+            TaskId: "embedded-01",
+            Mode: "setup",
+            CreatedUtc: DateTime.UtcNow,
+            CountdownSeconds: 5,
+            TargetDiskGuid: "{11111111-1111-1111-1111-111111111111}",
+            TargetPartitionGuid: "{22222222-2222-2222-2222-222222222222}",
+            TargetDiskNumber: 0,
+            TargetPartitionNumber: 1,
+            TargetPartitionOffsetBytes: 1048576,
+            TargetFallbackDrive: "C:",
+            FormatTargetBeforeApply: false,
+            FormatFileSystem: "NTFS",
+            SourceDiskGuid: "{11111111-1111-1111-1111-111111111111}",
+            SourcePartitionGuid: "{33333333-3333-3333-3333-333333333333}",
+            SourceImageRelativePath: @"\install.wim",
+            SourceImageFallbackPath: @"D:\install.wim",
+            ImageIndex: 1,
+            EspDiskGuid: null,
+            EspPartitionGuid: null,
+            DriversRelativePath: null,
+            UnattendRelativePath: null,
+            BootRepairMode: "UEFI",
+            AutoRebootAfterComplete: false,
+            RemoveTempPeEntryOnComplete: false,
+            PeBcdLoaderGuid: null,
+            PeBcdSdiGuid: null);
+
+        OperationResult embeddedRes = await service.EnterWinPeAsync(noRebootReq with { EmbeddedTaskManifest = embeddedManifest }, dryRun: false);
+        Assert.True(embeddedRes.Success, embeddedRes.ErrorDetail);
+        Assert.Equal(2, spyPatcher.PatchCalls);
+        Assert.Equal("embedded", (await File.ReadAllTextAsync(stateFile)).Trim());
+
+        // Subsequent call with EmbeddedTaskManifest == null MUST rebuild instead of reusing stale embedded WIM
+        OperationResult cleanAfterEmbeddedRes = await service.EnterWinPeAsync(noRebootReq with { EmbeddedTaskManifest = null }, dryRun: false);
+        Assert.True(cleanAfterEmbeddedRes.Success, cleanAfterEmbeddedRes.ErrorDetail);
+        Assert.Equal(3, spyPatcher.PatchCalls);
+        Assert.Equal("clean", (await File.ReadAllTextAsync(stateFile)).Trim());
+    }
+
+    [Fact]
     public async Task WinPePatcherService_LosslesslyCopiesProtectedWinRe_AndDiscardsOnDismFailure()
     {
         using var scope = new TempTestScope(nameof(WinPePatcherService_LosslesslyCopiesProtectedWinRe_AndDiscardsOnDismFailure));
@@ -474,5 +750,82 @@ public sealed class PeAgentAndPatcherTests
 
         public Task<OperationResult> InstallOrGuideToolAsync(ExternalToolKind tool, CancellationToken ct = default) =>
             Task.FromResult(new OperationResult(false, "Unavailable", Array.Empty<string>(), Array.Empty<string>()));
+    }
+
+    private sealed class SpyWinPeAcquisitionService : IWinPeAcquisitionService
+    {
+        public int DeriveCalls { get; private set; }
+
+        public Task<IReadOnlyList<CatalogItem>> GetOpenSourceWinPeCatalogAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<CatalogItem>>(Array.Empty<CatalogItem>());
+
+        public Task<OperationResult> AcquireOpenSourceWinPeAsync(CatalogItem item, string workspacePeDir, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public async Task<OperationResult> DeriveFromLocalWinReAsync(string workspacePeDir, CancellationToken ct = default)
+        {
+            DeriveCalls++;
+            Directory.CreateDirectory(workspacePeDir);
+            string wim = Path.Combine(workspacePeDir, "Winre_jsyos.wim");
+            string sdi = Path.Combine(workspacePeDir, "boot.sdi");
+            await File.WriteAllBytesAsync(wim, new byte[] { 1, 2, 3, 4 }, ct);
+            await File.WriteAllBytesAsync(sdi, new byte[] { 5, 6, 7, 8 }, ct);
+            return new OperationResult(true, "Derived mock WinRE", new[] { "reagentc" }, new[] { wim, sdi });
+        }
+    }
+
+    private sealed class SpyWinPePatcherService : IWinPePatcherService
+    {
+        public int PatchCalls { get; private set; }
+
+        public Task<OperationPlan> PreviewPatchAsync(PePatchRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new OperationPlan("Spy Patch", false, true, new[] { "patch-pe" }, new[] { request.WorkspacePeDirectory }, Array.Empty<string>(), true, null));
+
+        public async Task<OperationResult> CopyAndInjectAsync(PePatchRequest request, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default)
+        {
+            PatchCalls++;
+            Directory.CreateDirectory(request.WorkspacePeDirectory);
+            string outWim = Path.Combine(request.WorkspacePeDirectory, request.OutputWimFileName);
+            string outSdi = Path.Combine(request.WorkspacePeDirectory, "boot.sdi");
+            await File.WriteAllBytesAsync(outWim, new byte[] { 1, 2, 3, 4, 5 }, ct);
+            if (!File.Exists(outSdi))
+            {
+                await File.WriteAllBytesAsync(outSdi, new byte[] { 6, 7, 8, 9 }, ct);
+            }
+            return new OperationResult(true, "Patched mock PE", new[] { "dism /Commit" }, new[] { outWim, outSdi });
+        }
+    }
+
+    private sealed class SpyWinPeProvisionService : IWinPeService
+    {
+        public int ProvisionCalls { get; private set; }
+        public WinPeProvisionRequest? LastProvisionRequest { get; private set; }
+
+        public Task<IReadOnlyList<(string WimPath, string SdiPath, string Label)>> DiscoverLocalPeAssetsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<(string, string, string)>>(Array.Empty<(string, string, string)>());
+
+        public Task<OperationPlan> PreviewProvisionAsync(WinPeProvisionRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new OperationPlan("Spy BCD", true, true, new[] { $"bcdedit /bootsequence {request.LoaderGuid}" }, Array.Empty<string>(), Array.Empty<string>(), true, null));
+
+        public Task<OperationResult> ProvisionAsync(WinPeProvisionRequest request, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default)
+        {
+            ProvisionCalls++;
+            LastProvisionRequest = request;
+            return Task.FromResult(new OperationResult(true, "Provisioned mock BCD", new[] { $"bcdedit /bootsequence {request.LoaderGuid}" }, Array.Empty<string>()));
+        }
+
+        public Task<OperationResult> RemoveAsync(string loaderGuid, string? sdiGuid, string? storePath = null, bool dryRun = false, CancellationToken ct = default) =>
+            Task.FromResult(new OperationResult(true, "Removed", Array.Empty<string>(), Array.Empty<string>()));
+    }
+
+    private sealed class SpyPowerService : IPowerService
+    {
+        public int RebootCalls { get; private set; }
+
+        public Task<ProcessResult> RebootNowAsync(bool toUefiFirmware, string? comment = null, CancellationToken ct = default)
+        {
+            RebootCalls++;
+            return Task.FromResult(new ProcessResult(0, "Rebooting", string.Empty));
+        }
     }
 }

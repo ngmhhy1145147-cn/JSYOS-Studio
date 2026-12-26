@@ -23,6 +23,13 @@ struct DiskPartitionGuidEntry {
     std::wstring volumeGuidPath; // Volume GUID path (with trailing backslash)
     std::wstring driveLetter;    // e.g. L"C:" (empty if unmounted)
     std::vector<std::wstring> mountPaths;
+
+    // Extended volume metadata for interactive GUI
+    std::wstring volumeLabel;
+    std::wstring fileSystem;
+    long long freeBytes = 0;
+    bool hasWindowsInstall = false;
+    bool isWinPeRamDisk = false;
 };
 
 struct TempMountGuard {
@@ -41,6 +48,22 @@ struct TempMountGuard {
         }
     }
 };
+
+inline std::wstring FormatBytesHuman(long long bytes) {
+    if (bytes <= 0) return L"0 B";
+    wchar_t buf[64]{};
+    const double d = static_cast<double>(bytes);
+    if (bytes >= 1024LL * 1024 * 1024 * 1024) {
+        swprintf_s(buf, L"%.2f TB", d / (1024.0 * 1024.0 * 1024.0 * 1024.0));
+    } else if (bytes >= 1024LL * 1024 * 1024) {
+        swprintf_s(buf, L"%.1f GB", d / (1024.0 * 1024.0 * 1024.0));
+    } else if (bytes >= 1024LL * 1024) {
+        swprintf_s(buf, L"%.0f MB", d / (1024.0 * 1024.0));
+    } else {
+        swprintf_s(buf, L"%.0f KB", d / 1024.0);
+    }
+    return buf;
+}
 
 inline std::wstring FindFirstAvailableDriveRoot() {
     DWORD mask = GetLogicalDrives();
@@ -133,7 +156,54 @@ inline bool TryDeviceIoControlWithRetry(
     return false;
 }
 
-inline std::vector<DiskPartitionGuidEntry> EnumerateAllDiskPartitionGuids() {
+inline void PopulateVolumeUiMetadata(DiskPartitionGuidEntry& entry) {
+    if (entry.driveLetter.empty() && entry.volumeGuidPath.empty()) return;
+
+    std::wstring root = !entry.driveLetter.empty()
+        ? (entry.driveLetter + L"\\")
+        : entry.volumeGuidPath;
+
+    if (!entry.driveLetter.empty() && ToLower(entry.driveLetter) == L"x:") {
+        entry.isWinPeRamDisk = true;
+    }
+
+    UINT dt = GetDriveTypeW(root.c_str());
+    if (dt == DRIVE_CDROM || dt == DRIVE_NO_ROOT_DIR) {
+        return;
+    }
+
+    wchar_t labelBuf[MAX_PATH]{};
+    wchar_t fsBuf[64]{};
+    if (GetVolumeInformationW(
+            root.c_str(),
+            labelBuf,
+            ARRAYSIZE(labelBuf),
+            nullptr,
+            nullptr,
+            nullptr,
+            fsBuf,
+            ARRAYSIZE(fsBuf))) {
+        entry.volumeLabel = labelBuf;
+        entry.fileSystem = fsBuf;
+    }
+
+    ULARGE_INTEGER freeAvail{}, totalBytes{}, freeBytes{};
+    if (GetDiskFreeSpaceExW(root.c_str(), &freeAvail, &totalBytes, &freeBytes)) {
+        entry.freeBytes = static_cast<long long>(freeBytes.QuadPart);
+    }
+
+    if (!entry.driveLetter.empty() && !entry.isWinPeRamDisk) {
+        std::wstring winCheck1 = root + L"Windows\\System32\\ntoskrnl.exe";
+        std::wstring winCheck2 = root + L"Windows\\System32\\config\\SOFTWARE";
+        DWORD a1 = GetFileAttributesW(winCheck1.c_str());
+        DWORD a2 = GetFileAttributesW(winCheck2.c_str());
+        entry.hasWindowsInstall =
+            (a1 != INVALID_FILE_ATTRIBUTES && (a1 & FILE_ATTRIBUTE_DIRECTORY) == 0) ||
+            (a2 != INVALID_FILE_ATTRIBUTES && (a2 & FILE_ATTRIBUTE_DIRECTORY) == 0);
+    }
+}
+
+inline std::vector<DiskPartitionGuidEntry> EnumerateAllDiskPartitionGuids(bool withVolumeDetails = false) {
     std::vector<DiskPartitionGuidEntry> results;
 
     struct VolumeExtentInfo {
@@ -285,6 +355,10 @@ inline std::vector<DiskPartitionGuidEntry> EnumerateAllDiskPartitionGuids() {
                     }
                 }
 
+                if (withVolumeDetails) {
+                    PopulateVolumeUiMetadata(entry);
+                }
+
                 results.push_back(std::move(entry));
             }
         }
@@ -362,6 +436,17 @@ inline const DiskPartitionGuidEntry* FindFirstEspOnDisk(
         }
     }
     return nullptr;
+}
+
+inline std::wstring DescribePartitionForUi(const DiskPartitionGuidEntry& e) {
+    std::wstring drv = e.driveLetter.empty() ? L"(未分配盘符)" : e.driveLetter;
+    std::wstring label = e.volumeLabel.empty() ? L"本地卷" : e.volumeLabel;
+    std::wstring fs = e.fileSystem.empty() ? L"-" : e.fileSystem;
+    std::wstring winTag = e.hasWindowsInstall ? L" [含Windows系统]" : L"";
+    std::wstring espTag = (NormalizeGuidKey(e.gptTypeGuid) == L"c12a7328f81f11d2ba4b00a0c93ec93b") ? L" [EFI引导]" : L"";
+    return drv + L"  " + label + L"  (" + fs + L", " + FormatBytesHuman(e.sizeBytes) +
+           L", 磁盘" + std::to_wstring(e.diskNumber) + L" 分区" + std::to_wstring(e.partitionNumber) +
+           L" " + e.partitionStyle + L")" + espTag + winTag;
 }
 
 inline void PrintGuidTable(const std::vector<DiskPartitionGuidEntry>& entries) {

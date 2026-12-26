@@ -40,7 +40,10 @@ if (-not $vcvars) {
 }
 
 Write-Host "Using vcvars64.bat: $vcvars"
-$cmd = "`"$vcvars`" >nul && set `"TEMP=$tmpRoot`" && set `"TMP=$tmpRoot`" && cl.exe /nologo /utf-8 /std:c++20 /O2 /EHsc /MT /W3 /DUNICODE /D_UNICODE /Fo`"$objDir\\`" /Fd`"$objDir\\`" `"$srcMain`" /link /OUT:`"$outExe`" kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib"
+# Link ONLY core Win32 libraries guaranteed present in every WinPE/WinRE.
+# Optional DLLs (dwmapi.dll, comdlg32.dll, virtdisk.dll, etc.) are loaded dynamically via LoadLibraryW.
+$coreLibs = "kernel32.lib user32.lib gdi32.lib comctl32.lib shell32.lib advapi32.lib ole32.lib"
+$cmd = "`"$vcvars`" >nul && set `"TEMP=$tmpRoot`" && set `"TMP=$tmpRoot`" && cl.exe /nologo /utf-8 /std:c++20 /O2 /EHsc /MT /W3 /DUNICODE /D_UNICODE /Fo`"$objDir\\`" /Fd`"$objDir\\`" `"$srcMain`" /link /SUBSYSTEM:CONSOLE /MANIFEST:EMBED /OUT:`"$outExe`" $coreLibs"
 
 & cmd.exe /c $cmd
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outExe)) {

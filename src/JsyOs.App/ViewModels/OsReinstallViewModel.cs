@@ -1,3 +1,5 @@
+extern alias JsySystem;
+
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
@@ -28,9 +30,11 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
     private readonly IDirectDeployService? _directDeployService;
     private readonly IVhdxBootService? _vhdxBootService;
     private readonly IPreflightDiagnosticsService? _preflightService;
+    private readonly IOnlineImageResolver? _onlineImageResolver;
 
     private readonly List<CatalogItem> _allCatalogItems = new();
     private CancellationTokenSource? _downloadCts;
+    private CancellationTokenSource? _catalogResolveCts;
 
     private int _selectedTabIndex;
     private string _selectedCategory = "全部";
@@ -77,6 +81,10 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
     private bool _autoLogonAdmin;
     private bool _disableTelemetry = true;
     private bool _removeBloatware;
+    private bool _skipOobeStraightToDesktop = true;
+    private bool _classicContextMenu = true;
+    private bool _disableDefender;
+    private bool _preserveWifiProfiles = true;
     private string _unattendXmlPreview = string.Empty;
 
     private bool _directFormatTarget;
@@ -102,7 +110,8 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
         IAria2DownloadEngine? aria2Engine = null,
         IDirectDeployService? directDeployService = null,
         IVhdxBootService? vhdxBootService = null,
-        IPreflightDiagnosticsService? preflightService = null)
+        IPreflightDiagnosticsService? preflightService = null,
+        IOnlineImageResolver? onlineImageResolver = null)
     {
         _ctx = ctx;
         _catalogService = catalogService;
@@ -117,6 +126,7 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
         _directDeployService = directDeployService ?? (deployService as IDirectDeployService);
         _vhdxBootService = vhdxBootService;
         _preflightService = preflightService;
+        _onlineImageResolver = onlineImageResolver;
 
         LoadCatalogCommand = new AsyncRelayCommand(LoadCatalogAsync, () => !_ctx.IsBusy && !IsDownloading, OnError);
         BrowseDownloadDirCommand = new RelayCommand(BrowseDownloadDir);
@@ -235,6 +245,11 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
                 string safeId = SanitizeFileName(value.Id, "catalog_image");
                 DownloadFileName = $"{safeId}{ext}";
                 CommandManager.InvalidateRequerySuggested();
+
+                if (string.IsNullOrWhiteSpace(CustomDownloadUrl) && !value.IsWinPe && _onlineImageResolver is not null)
+                {
+                    _ = ResolveSelectedCatalogItemAsync(value);
+                }
             }
         }
     }
@@ -524,6 +539,30 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
         set { if (SetProperty(ref _removeBloatware, value)) RefreshUnattendXmlPreview(); }
     }
 
+    public bool SkipOobeStraightToDesktop
+    {
+        get => _skipOobeStraightToDesktop;
+        set { if (SetProperty(ref _skipOobeStraightToDesktop, value)) RefreshUnattendXmlPreview(); }
+    }
+
+    public bool ClassicContextMenu
+    {
+        get => _classicContextMenu;
+        set { if (SetProperty(ref _classicContextMenu, value)) RefreshUnattendXmlPreview(); }
+    }
+
+    public bool DisableDefender
+    {
+        get => _disableDefender;
+        set { if (SetProperty(ref _disableDefender, value)) RefreshUnattendXmlPreview(); }
+    }
+
+    public bool PreserveWifiProfiles
+    {
+        get => _preserveWifiProfiles;
+        set { if (SetProperty(ref _preserveWifiProfiles, value)) RefreshUnattendXmlPreview(); }
+    }
+
     public string UnattendXmlPreview
     {
         get => _unattendXmlPreview;
@@ -661,6 +700,10 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
             AutoLogonAdmin = s.DefaultUnattend.AutoLogonAdmin;
             DisableTelemetry = s.DefaultUnattend.DisableTelemetry;
             RemoveBloatware = s.DefaultUnattend.RemoveBloatware;
+            SkipOobeStraightToDesktop = s.DefaultUnattend.SkipOobeStraightToDesktop;
+            ClassicContextMenu = s.DefaultUnattend.ClassicContextMenu;
+            DisableDefender = s.DefaultUnattend.DisableDefender;
+            PreserveWifiProfiles = s.DefaultUnattend.PreserveWifiProfiles;
         }
     }
 
@@ -1049,6 +1092,13 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
 
     private async Task StartDownloadAsync()
     {
+        if (string.IsNullOrWhiteSpace(CustomDownloadUrl) &&
+            SelectedCatalogItem is { IsWinPe: false } pendingItem &&
+            _onlineImageResolver is not null)
+        {
+            await ResolveSelectedCatalogItemAsync(pendingItem);
+        }
+
         string url = CustomDownloadUrl.Trim();
         bool isMagnet = url.StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase);
 
@@ -1266,6 +1316,77 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
             try { cts.Cancel(); } catch (ObjectDisposedException) { }
             cts.Dispose();
         }
+
+        var resolveCts = Interlocked.Exchange(ref _catalogResolveCts, null);
+        if (resolveCts is not null)
+        {
+            try { resolveCts.Cancel(); } catch (ObjectDisposedException) { }
+            resolveCts.Dispose();
+        }
+    }
+
+    private async Task ResolveSelectedCatalogItemAsync(CatalogItem item)
+    {
+        if (_onlineImageResolver is null)
+        {
+            return;
+        }
+
+        var nextCts = new CancellationTokenSource();
+        var prevCts = Interlocked.Exchange(ref _catalogResolveCts, nextCts);
+        if (prevCts is not null)
+        {
+            try { prevCts.Cancel(); } catch (ObjectDisposedException) { }
+            prevCts.Dispose();
+        }
+
+        try
+        {
+            DownloadStatusText = $"正在自动解析 \"{item.Title}\" 的官方下载直链...";
+            ResolvedDownloadCandidate? resolved = await _onlineImageResolver.ResolveCatalogItemAsync(item, nextCts.Token);
+            if (nextCts.Token.IsCancellationRequested || !ReferenceEquals(SelectedCatalogItem, item))
+            {
+                return;
+            }
+
+            if (resolved is not null && resolved.MirrorUrls.Count > 0)
+            {
+                AppContextService.RunOnUi(() =>
+                {
+                    if (!ReferenceEquals(SelectedCatalogItem, item))
+                    {
+                        return;
+                    }
+
+                    SelectedCandidate = resolved;
+                    string sizeText = resolved.ExpectedSizeBytes > 0
+                        ? $"{resolved.ExpectedSizeBytes / (1024.0 * 1024 * 1024):F2} GB"
+                        : "大小未知";
+                    string sha1Text = string.IsNullOrWhiteSpace(resolved.ExpectedSha1)
+                        ? string.Empty
+                        : $" · SHA-1: {resolved.ExpectedSha1[..Math.Min(10, resolved.ExpectedSha1.Length)]}...";
+                    DownloadStatusText = $"已就绪：{resolved.Title} ({sizeText}{sha1Text})";
+                });
+            }
+            else
+            {
+                AppContextService.RunOnUi(() =>
+                {
+                    if (ReferenceEquals(SelectedCatalogItem, item))
+                    {
+                        DownloadStatusText = $"未能自动解析 \"{item.Title}\" 的官方直链，可点击“多源解析与高级下载...”手动查询。";
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by another selection.
+        }
+        catch (Exception ex)
+        {
+            _ctx.Log.Warn("OsReinstall", $"Auto-resolve catalog item '{item.Id}' failed: {ex.Message}");
+        }
     }
 
     private async Task UseDownloadedImageAsync()
@@ -1342,7 +1463,11 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
             AdminPassword: AdminPassword ?? string.Empty,
             AutoLogonAdmin: AutoLogonAdmin,
             DisableTelemetry: DisableTelemetry,
-            RemoveBloatware: RemoveBloatware);
+            RemoveBloatware: RemoveBloatware,
+            SkipOobeStraightToDesktop: SkipOobeStraightToDesktop,
+            ClassicContextMenu: ClassicContextMenu,
+            DisableDefender: DisableDefender,
+            PreserveWifiProfiles: PreserveWifiProfiles);
     }
 
     private void RefreshUnattendXmlPreview()
@@ -1441,7 +1566,9 @@ public sealed class OsReinstallViewModel : ObservableObject, IDisposable
         try
         {
             var progress = new Progress<OperationProgress>(p => _ctx.SetProgress(p.Stage, p.Percentage, p.Message));
-            var result = await _deployService.PrepareDeploymentAsync(req, dryRun, progress);
+            OperationResult result = _deployService is JsySystem::JsyOs.System.Services.ImageDeployService concreteDeploy
+                ? await concreteDeploy.PrepareDeploymentAsync(req, InjectUnattend ? BuildUnattendOptions() : null, dryRun, progress)
+                : await _deployService.PrepareDeploymentAsync(req, dryRun, progress);
             _ctx.ReportResult(result, "准备系统重装");
         }
         finally

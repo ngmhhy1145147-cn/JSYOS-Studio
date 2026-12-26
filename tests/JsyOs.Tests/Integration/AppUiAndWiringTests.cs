@@ -923,6 +923,186 @@ public sealed class AppUiAndWiringTests
         });
     }
 
+    [Fact]
+    public async Task AutoModeViewModel_HeroWorkflows_PlainChineseToggles_And_FourThemeRendering_WorkCleanly()
+    {
+        using var scope = new TempTestScope(nameof(AutoModeViewModel_HeroWorkflows_PlainChineseToggles_And_FourThemeRendering_WorkCleanly));
+
+        await StaWpfHost.RunAsync(async () =>
+        {
+            string settingsPath = scope.SubPath("config", "settings.json");
+            var settingsService = new SettingsService(settingsPath, scope.Log);
+            await settingsService.LoadAsync();
+            settingsService.Current.DryRunMode = true;
+            settingsService.Current.WorkingDirectory = scope.SubPath("workspace");
+            settingsService.Current.DownloadDirectory = scope.SubPath("workspace", "downloads");
+            settingsService.Current.SystemBackupDirectory = scope.SubPath("workspace", "system_backups");
+            settingsService.Current.UserBackupDirectory = scope.SubPath("workspace", "user_backups");
+
+            var dialogs = new RecordingDialogService();
+            var ctx = new AppContextService(scope.Log, settingsService, dialogs) { IsAdmin = true };
+
+            string fakeAgent = Path.Combine(AppPaths.RootDir, "app", "JsyOsPeAgent.exe");
+            string driverDir = scope.SubPath("workspace", "driverbackup", "win_26100_X64");
+            Directory.CreateDirectory(driverDir);
+            await File.WriteAllTextAsync(Path.Combine(driverDir, "drv.inf"), "[Version]\r\nSignature=\"$WINDOWS NT$\"\r\n");
+
+            string restoreWim = scope.SubPath("workspace", "system_backups", "sys_test.wim");
+            Directory.CreateDirectory(Path.GetDirectoryName(restoreWim)!);
+            await File.WriteAllBytesAsync(restoreWim, new byte[] { 0x4D, 0x53, 0x57, 0x49, 0x4D });
+
+            var spyAuto = new SpyAutoModeService();
+            var spyOnline = new SpyOnlineImageResolver();
+            var spyDownloader = new SpyResumableDownloader();
+            var spyOneClickPe = new SpyOneClickWinPeService();
+            var spyDrivers = new SpyDriverBackupService(driverDir);
+            var spySysBackup = new SpySystemBackupService();
+            var hwInspector = new StubHardwareInspector();
+
+            var vm = new AutoModeViewModel(
+                ctx,
+                autoModeService: spyAuto,
+                imageDeployService: null,
+                onSwitchToFullMode: null,
+                onlineImageResolver: spyOnline,
+                downloader: spyDownloader,
+                oneClickWinPeService: spyOneClickPe,
+                driverBackupService: spyDrivers,
+                offlinePatcher: null,
+                userDataBackupService: null,
+                systemBackupService: spySysBackup,
+                hardwareInspector: hwInspector);
+
+            // 1. Plain Chinese toggles wire cleanly to UnattendOptions & AutoModeExecutionRequest
+            vm.SkipOobeStraightToDesktop = true;
+            vm.AutoBackupDrivers = false;
+            vm.BypassWin11Requirements = true;
+            vm.OptimizePostInstall = false;
+            Assert.False(vm.ClassicContextMenu);
+            Assert.False(vm.PreserveWifiProfiles);
+            Assert.False(vm.RemoveBloatware);
+            Assert.False(vm.DisableTelemetry);
+
+            vm.ClassicContextMenu = true;
+            vm.PreserveWifiProfiles = true;
+            vm.DisableDefender = true;
+            Assert.True(vm.OptimizePostInstall);
+
+            Assert.True(ctx.Settings.DefaultUnattend.SkipOobeStraightToDesktop);
+            Assert.True(ctx.Settings.DefaultUnattend.SkipMicrosoftAccountAndForceLocalAdmin);
+            Assert.True(ctx.Settings.DefaultUnattend.AutoLogonAdmin);
+            Assert.True(ctx.Settings.DefaultUnattend.BypassWin11Requirements);
+            Assert.True(ctx.Settings.DefaultUnattend.ClassicContextMenu);
+            Assert.True(ctx.Settings.DefaultUnattend.PreserveWifiProfiles);
+            Assert.True(ctx.Settings.DefaultUnattend.DisableDefender);
+
+            AutoModeExecutionRequest req = vm.BuildExecutionRequest(accepted: false, confirmationToken: null);
+            Assert.False(req.Defaults.ExportDrivers);
+            Assert.True(req.Defaults.ForceLocalAdmin);
+            Assert.True(req.Defaults.BypassWin11Requirements);
+            Assert.False(req.Defaults.FormatTargetBeforeDeploy);
+
+            // 2. Hero command 1 & 2: FetchOnlineImagesCommand + DownloadOnlineImageCommand
+            Assert.True(vm.FetchOnlineImagesCommand.CanExecute(null));
+            vm.FetchOnlineImagesCommand.Execute(null);
+            await spyOnline.WaitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Single(vm.OnlineCandidates);
+            Assert.NotNull(vm.SelectedOnlineCandidate);
+            Assert.True(vm.DownloadOnlineImageCommand.CanExecute(null));
+
+            vm.DownloadOnlineImageCommand.Execute(null);
+            Assert.Contains("Dry-Run", vm.OnlineDownloadStatusText, StringComparison.OrdinalIgnoreCase);
+
+            // Live DownloadOnlineImageCommand invokes IResumableDownloader
+            ctx.DryRunMode = false;
+            vm.DownloadOnlineImageCommand.Execute(null);
+            await spyDownloader.WaitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, spyDownloader.DownloadCalls);
+
+            // 3. Hero command 3: OneClickEnterWinPeCommand (dryRun)
+            ctx.DryRunMode = true;
+            Assert.True(vm.OneClickEnterWinPeCommand.CanExecute(null));
+            vm.OneClickEnterWinPeCommand.Execute(null);
+            await spyOneClickPe.WaitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, spyOneClickPe.EnterCalls);
+            Assert.True(spyOneClickPe.LastDryRun);
+            if (File.Exists(fakeAgent))
+            {
+                Assert.Equal(fakeAgent, spyOneClickPe.LastRequest!.PeAgentExePath, ignoreCase: true);
+            }
+
+            // 4. Hero commands 4 & 5: BackupDriversCommand + RestoreDriversCommand
+            Assert.True(vm.BackupDriversCommand.CanExecute(null));
+            vm.BackupDriversCommand.Execute(null);
+            await spyDrivers.WaitBackupAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, spyDrivers.BackupCalls);
+
+            Assert.True(vm.RestoreDriversCommand.CanExecute(null));
+            vm.RestoreDriversCommand.Execute(null);
+            await spyDrivers.WaitRestoreAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, spyDrivers.RestoreCalls);
+
+            // 5. Hero commands 6 & 7: QuickSystemBackupCommand + QuickSystemRestoreCommand
+            vm.QuickSystemBackupPath = scope.SubPath("ext_backup", "sys_out.wim");
+            vm.QuickSystemRestoreImagePath = restoreWim;
+
+            Assert.True(vm.QuickSystemBackupCommand.CanExecute(null));
+            vm.QuickSystemBackupCommand.Execute(null);
+            await spySysBackup.WaitBackupAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, spySysBackup.BackupCalls);
+            Assert.True(spySysBackup.LastBackupRequest!.UseWinPeOfflineHandoff);
+
+            Assert.True(vm.QuickSystemRestoreCommand.CanExecute(null));
+            vm.QuickSystemRestoreCommand.Execute(null);
+            await spySysBackup.WaitRestoreAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, spySysBackup.RestoreCalls);
+            Assert.True(spySysBackup.LastRestoreRequest!.UseWinPeOfflineHandoff);
+
+            // 6. All 4 themes render AutoModeView, WinPeView, and DeployAdvancedDialog without exceptions
+            WiredAppBundle bundle = await CreateWiredBundleAsync(scope);
+            Size layoutSize = new(1280, 860);
+            Size dialogSize = new(820, 620);
+
+            try
+            {
+                foreach (UiTheme theme in new[] { UiTheme.Light, UiTheme.Dark, UiTheme.CompactClassic, UiTheme.HighContrastGraphite })
+                {
+                    ThemeManager.ApplyTheme(theme, theme is UiTheme.Dark or UiTheme.Light);
+
+                    foreach (SimpleHeroSection section in Enum.GetValues<SimpleHeroSection>())
+                    {
+                        vm.SelectedHeroSection = section;
+                        var autoView = new AutoModeView { DataContext = vm };
+                        autoView.Measure(layoutSize);
+                        autoView.Arrange(new Rect(new Point(0, 0), layoutSize));
+                        autoView.UpdateLayout();
+                        Assert.True(autoView.DesiredSize.Width >= 0 && autoView.DesiredSize.Height >= 0);
+                    }
+
+                    var winPeView = new WinPeView { DataContext = bundle.WinPeVm };
+                    winPeView.Measure(layoutSize);
+                    winPeView.Arrange(new Rect(new Point(0, 0), layoutSize));
+                    winPeView.UpdateLayout();
+                    Assert.True(winPeView.DesiredSize.Width >= 0 && winPeView.DesiredSize.Height >= 0);
+
+                    var deployDlg = new DeployAdvancedDialog { DataContext = bundle.OsReinstallVm };
+                    deployDlg.Measure(dialogSize);
+                    deployDlg.Arrange(new Rect(new Point(0, 0), dialogSize));
+                    deployDlg.UpdateLayout();
+                    Assert.True(deployDlg.DesiredSize.Width >= 0 && deployDlg.DesiredSize.Height >= 0);
+                    deployDlg.Close();
+                }
+
+                Assert.Empty(dialogs.Errors);
+            }
+            finally
+            {
+                ThemeManager.ApplyTheme(UiTheme.Dark, true);
+                vm.Dispose();
+            }
+        });
+    }
+
     private sealed class SpyUsbCreatorService : IUsbCreatorService
     {
         private TaskCompletionSource<UsbCreationRequest>? _nextPreview;
@@ -1014,6 +1194,140 @@ public sealed class AppUiAndWiringTests
         {
             ExecutedRequests.Add(request);
             return Task.FromResult(new OperationResult(true, "Spy Executed", Array.Empty<string>(), Array.Empty<string>()));
+        }
+    }
+
+    private sealed class SpyOnlineImageResolver : IOnlineImageResolver
+    {
+        private readonly TaskCompletionSource _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task WaitAsync() => _tcs.Task;
+
+        public Task<IReadOnlyList<ResolvedDownloadCandidate>> FetchRecommendedImagesAsync(string? osFilter = null, string language = "zh-cn", CancellationToken ct = default)
+        {
+            IReadOnlyList<ResolvedDownloadCandidate> list = new[]
+            {
+                new ResolvedDownloadCandidate(
+                    Id: "win11-mct-test",
+                    Title: "Windows 11 25H2 简体中文官方 ESD",
+                    Edition: "Professional",
+                    Architecture: "x64",
+                    Language: "zh-cn",
+                    Version: "25H2",
+                    SourceKind: DownloadSourceKind.MctProductsXml,
+                    ExpectedSizeBytes: 4_700_000_000L,
+                    ExpectedSha256: null,
+                    ExpectedSha1: "0123456789abcdef0123456789abcdef01234567",
+                    ExpectedMd5: null,
+                    MirrorUrls: new[] { "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/test/win11.esd" },
+                    ProbedMirrors: Array.Empty<MirrorProbeResult>())
+            };
+            _tcs.TrySetResult();
+            return Task.FromResult(list);
+        }
+
+        public Task<ResolvedDownloadCandidate?> ResolveCatalogItemAsync(CatalogItem item, CancellationToken ct = default) =>
+            Task.FromResult<ResolvedDownloadCandidate?>(null);
+    }
+
+    private sealed class SpyResumableDownloader : IResumableDownloader
+    {
+        private readonly TaskCompletionSource _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int DownloadCalls { get; private set; }
+        public Task WaitAsync() => _tcs.Task;
+
+        public Task<OperationResult> DownloadAsync(CatalogItem item, string destinationPath, int threads, int minWatchdogKbps, int watchdogSeconds, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
+        {
+            DownloadCalls++;
+            _tcs.TrySetResult();
+            return Task.FromResult(new OperationResult(true, "Spy Downloaded", new[] { destinationPath }, new[] { destinationPath }));
+        }
+    }
+
+    private sealed class SpyOneClickWinPeService : IOneClickWinPeService
+    {
+        private readonly TaskCompletionSource _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int EnterCalls { get; private set; }
+        public bool LastDryRun { get; private set; }
+        public OneClickWinPeRequest? LastRequest { get; private set; }
+        public Task WaitAsync() => _tcs.Task;
+
+        public Task<OperationPlan> PreviewEnterWinPeAsync(OneClickWinPeRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new OperationPlan("Spy OneClick PE", true, true, new[] { "bcdedit /bootsequence" }, Array.Empty<string>(), Array.Empty<string>(), true, null));
+
+        public Task<OperationResult> EnterWinPeAsync(OneClickWinPeRequest request, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default)
+        {
+            EnterCalls++;
+            LastDryRun = dryRun;
+            LastRequest = request;
+            _tcs.TrySetResult();
+            return Task.FromResult(new OperationResult(true, "Spy OneClick PE Ready", new[] { "bcdedit /bootsequence" }, Array.Empty<string>()));
+        }
+    }
+
+    private sealed class SpyDriverBackupService(string backupDir) : IDriverBackupService
+    {
+        private readonly TaskCompletionSource _backupTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _restoreTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int BackupCalls { get; private set; }
+        public int RestoreCalls { get; private set; }
+        public Task WaitBackupAsync() => _backupTcs.Task;
+        public Task WaitRestoreAsync() => _restoreTcs.Task;
+
+        public Task<DriverBackupSummary?> InspectLatestBackupAsync(string workingDirectory, CancellationToken ct = default) =>
+            Task.FromResult<DriverBackupSummary?>(new DriverBackupSummary(backupDir, 1, 2048, DateTime.UtcNow, "Windows 11", "X64"));
+
+        public Task<OperationPlan> PreviewBackupAsync(string destinationDir, CancellationToken ct = default) =>
+            Task.FromResult(new OperationPlan("Spy Driver Backup", false, true, new[] { "dism /Export-Driver" }, new[] { destinationDir }, Array.Empty<string>(), true, null));
+
+        public Task<OperationResult> BackupDriversAsync(string destinationDir, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default)
+        {
+            BackupCalls++;
+            _backupTcs.TrySetResult();
+            return Task.FromResult(new OperationResult(true, "Spy Driver Backup OK", new[] { "dism /Export-Driver" }, Array.Empty<string>()));
+        }
+
+        public Task<OperationPlan> PreviewRestoreAsync(string sourceDriverDir, string? offlineTargetRoot = null, CancellationToken ct = default) =>
+            Task.FromResult(new OperationPlan("Spy Driver Restore", false, true, new[] { "pnputil /add-driver" }, new[] { sourceDriverDir }, Array.Empty<string>(), true, null));
+
+        public Task<OperationResult> RestoreDriversAsync(string sourceDriverDir, string? offlineTargetRoot, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default)
+        {
+            RestoreCalls++;
+            _restoreTcs.TrySetResult();
+            return Task.FromResult(new OperationResult(true, "Spy Driver Restore OK", new[] { "pnputil /add-driver" }, Array.Empty<string>()));
+        }
+    }
+
+    private sealed class SpySystemBackupService : ISystemBackupService
+    {
+        private readonly TaskCompletionSource _backupTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _restoreTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int BackupCalls { get; private set; }
+        public int RestoreCalls { get; private set; }
+        public SystemBackupRequest? LastBackupRequest { get; private set; }
+        public SystemRestoreRequest? LastRestoreRequest { get; private set; }
+        public Task WaitBackupAsync() => _backupTcs.Task;
+        public Task WaitRestoreAsync() => _restoreTcs.Task;
+
+        public Task<OperationPlan> PreviewBackupAsync(SystemBackupRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new OperationPlan("Spy System Backup", false, true, new[] { "dism /Capture-Image" }, new[] { request.DestinationWimPath }, Array.Empty<string>(), true, null));
+
+        public Task<OperationResult> BackupAsync(SystemBackupRequest request, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default)
+        {
+            BackupCalls++;
+            LastBackupRequest = request;
+            _backupTcs.TrySetResult();
+            return Task.FromResult(new OperationResult(true, "Spy System Backup OK", new[] { "dism /Capture-Image" }, Array.Empty<string>()));
+        }
+
+        public Task<OperationPlan> PreviewRestoreAsync(SystemRestoreRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new OperationPlan("Spy System Restore", true, true, new[] { "dism /Apply-Image" }, new[] { request.TargetPathOrVolume }, Array.Empty<string>(), true, null));
+
+        public Task<OperationResult> RestoreAsync(SystemRestoreRequest request, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default)
+        {
+            RestoreCalls++;
+            LastRestoreRequest = request;
+            _restoreTcs.TrySetResult();
+            return Task.FromResult(new OperationResult(true, "Spy System Restore OK", new[] { "dism /Apply-Image" }, Array.Empty<string>()));
         }
     }
 }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using JsyOs.Core.Abstractions;
@@ -10,6 +11,9 @@ public sealed class WinPePatcherService(
     ILogService log,
     IExternalToolManager? toolManager = null) : IWinPePatcherService
 {
+    private const string ShortcutFileName = "JSYOS 一键装机与维护.lnk";
+    private const string ShortcutCmdFallbackName = "JSYOS 一键装机与维护.cmd";
+
     private static readonly JsonSerializerOptions TaskJsonOptions = new()
     {
         WriteIndented = true,
@@ -38,7 +42,8 @@ public sealed class WinPePatcherService(
         string destWim = Path.Combine(workspacePe, outWimName);
         string destSdi = Path.Combine(workspacePe, Path.GetFileName(srcSdi));
 
-        if (string.Equals(srcWim, destWim, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(srcWim, destWim, StringComparison.OrdinalIgnoreCase) ||
+            IsProtectedSystemWinRePath(destWim))
         {
             return new OperationPlan(
                 "WinPE Lossless Patch",
@@ -48,7 +53,7 @@ public sealed class WinPePatcherService(
                 targetPaths,
                 warnings,
                 false,
-                $"安全拦截: 输出 WIM 路径 {destWim} 不能覆盖原始 PE 文件 {srcWim}，请使用独立的 workspace\\pe 目标名。");
+                $"安全拦截: 输出 WIM 路径 {destWim} 不能覆盖原始 PE 文件或系统 Recovery\\WindowsRE 目录，请使用独立的 workspace\\pe 目标名。");
         }
 
         targetPaths.Add(destWim);
@@ -65,15 +70,18 @@ public sealed class WinPePatcherService(
         {
             plannedCommands.Add($"\"{wimlib}\" extract \"{destWim}\" 1 \"\\Windows\\System32\\winpeshl.ini\" --dest-dir=\"<stage>\" --no-acls");
             plannedCommands.Add($"Merge [LaunchApps] in winpeshl.ini (wpeinit.exe -> JsyOsPeAgent.exe -> preserved existing entries)");
-            plannedCommands.Add($"\"{wimlib}\" update \"{destWim}\" 1 --command=\"add ... \\Windows\\System32\\JsyOsPeAgent.exe\" --command=\"add ... \\Windows\\System32\\winpeshl.ini\"");
+            plannedCommands.Add($"\"{wimlib}\" update \"{destWim}\" 1 --command=\"add ... \\Windows\\System32\\JsyOsPeAgent.exe\" --command=\"add ... \\Windows\\System32\\winpeshl.ini\" --command=\"add ... \\Windows\\System32\\startnet.cmd\" --command=\"add ... \\Users\\Default\\Desktop\\{ShortcutFileName}\"");
         }
         else
         {
             string mountDir = Path.Combine(workspacePe, "mount_<id>");
             targetPaths.Add(mountDir);
+            plannedCommands.Add($"Cleanup stale DISM mount points under \"{workspacePe}\" if present");
             plannedCommands.Add($"dism.exe /English /Mount-Wim /WimFile:\"{destWim}\" /Index:1 /MountDir:\"{mountDir}\"");
             plannedCommands.Add($"Copy \"{agentExe}\" -> \"{mountDir}\\Windows\\System32\\JsyOsPeAgent.exe\"");
             plannedCommands.Add($"Merge [LaunchApps] in \"{mountDir}\\Windows\\System32\\winpeshl.ini\" (wpeinit.exe -> JsyOsPeAgent.exe -> preserved existing entries)");
+            plannedCommands.Add($"Write-File \"{mountDir}\\Windows\\System32\\startnet.cmd\"");
+            plannedCommands.Add($"Create-Shortcut \"{mountDir}\\Users\\Default\\Desktop\\{ShortcutFileName}\" (+ .cmd fallback)");
             if (request.EmbeddedTaskManifest is not null)
             {
                 plannedCommands.Add($"Write-File \"{mountDir}\\Windows\\System32\\jsyos_pe_task.json\"");
@@ -159,6 +167,7 @@ public sealed class WinPePatcherService(
         var preserved = new List<string>();
         if (!string.IsNullOrWhiteSpace(existingContent))
         {
+            bool inLaunchApp = false;
             bool inLaunchApps = false;
             bool sawSectionHeader = false;
 
@@ -173,7 +182,32 @@ public sealed class WinPePatcherService(
                 if (line.StartsWith('[') && line.EndsWith(']'))
                 {
                     sawSectionHeader = true;
+                    inLaunchApp = line.Equals("[LaunchApp]", StringComparison.OrdinalIgnoreCase);
                     inLaunchApps = line.Equals("[LaunchApps]", StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+
+                if (inLaunchApp)
+                {
+                    // [LaunchApp] (singular) uses AppPath=...; strip WinRE default recenv.exe only here.
+                    string entry = line;
+                    if (entry.StartsWith("AppPath=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        entry = entry["AppPath=".Length..].Trim();
+                    }
+
+                    if (string.IsNullOrWhiteSpace(entry) ||
+                        IsSameLaunchTarget(entry, "recenv.exe") ||
+                        IsSameLaunchTarget(entry, "wpeinit.exe") ||
+                        IsSameLaunchTarget(entry, "JsyOsPeAgent.exe"))
+                    {
+                        continue;
+                    }
+
+                    if (!preserved.Any(p => string.Equals(p, entry, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        preserved.Add(entry);
+                    }
                     continue;
                 }
 
@@ -224,12 +258,12 @@ public sealed class WinPePatcherService(
         IProgress<OperationProgress>? progress,
         CancellationToken ct)
     {
-            string stageDir = Path.Combine(workspacePe, $"stage_{Guid.NewGuid():N}"[..14]);
-            if (HasUnsafeWimlibPathChars(destWim) || HasUnsafeWimlibPathChars(agentExe) || HasUnsafeWimlibPathChars(stageDir))
-            {
-                return new OperationResult(false, "工作路径包含 wimlib 命令禁止的引号或换行字符。", executed, artifacts, "UnsafeWimlibPathChars");
-            }
-            Directory.CreateDirectory(stageDir);
+        string stageDir = Path.Combine(workspacePe, $"stage_{Guid.NewGuid():N}"[..14]);
+        if (HasUnsafeWimlibPathChars(destWim) || HasUnsafeWimlibPathChars(agentExe) || HasUnsafeWimlibPathChars(stageDir))
+        {
+            return new OperationResult(false, "工作路径包含 wimlib 命令禁止的引号或换行字符。", executed, artifacts, "UnsafeWimlibPathChars");
+        }
+        Directory.CreateDirectory(stageDir);
 
         try
         {
@@ -246,10 +280,26 @@ public sealed class WinPePatcherService(
             string mergedIni = MergeWinpeshlIni(existingIni);
             await File.WriteAllTextAsync(extractedIni, mergedIni, new UTF8Encoding(false), ct).ConfigureAwait(false);
 
+            string startnetStage = Path.Combine(stageDir, "startnet.cmd");
+            await File.WriteAllTextAsync(startnetStage, BuildStartnetCmdContent(), new UTF8Encoding(false), ct).ConfigureAwait(false);
+
+            string desktopCmdStage = Path.Combine(stageDir, ShortcutCmdFallbackName);
+            await File.WriteAllTextAsync(desktopCmdStage, BuildDesktopFallbackCmdContent(), new UTF8Encoding(false), ct).ConfigureAwait(false);
+
+            string desktopLnkStage = Path.Combine(stageDir, ShortcutFileName);
+            bool lnkCreated = TryCreateAgentShortcut(desktopLnkStage);
+
             var cmdBuilder = new StringBuilder();
             cmdBuilder.Append($"update \"{destWim}\" 1 ");
             cmdBuilder.Append($"--command=\"add '{agentExe}' '\\Windows\\System32\\JsyOsPeAgent.exe'\" ");
-            cmdBuilder.Append($"--command=\"add '{extractedIni}' '\\Windows\\System32\\winpeshl.ini'\"");
+            cmdBuilder.Append($"--command=\"add '{extractedIni}' '\\Windows\\System32\\winpeshl.ini'\" ");
+            cmdBuilder.Append($"--command=\"add '{startnetStage}' '\\Windows\\System32\\startnet.cmd'\" ");
+            cmdBuilder.Append($"--command=\"add '{desktopCmdStage}' '\\Users\\Default\\Desktop\\{ShortcutCmdFallbackName}'\"");
+
+            if (lnkCreated && File.Exists(desktopLnkStage))
+            {
+                cmdBuilder.Append($" --command=\"add '{desktopLnkStage}' '\\Users\\Default\\Desktop\\{ShortcutFileName}'\"");
+            }
 
             if (taskManifest is not null)
             {
@@ -289,6 +339,8 @@ public sealed class WinPePatcherService(
         IProgress<OperationProgress>? progress,
         CancellationToken ct)
     {
+        await CleanupStaleDismMountsAsync(workspacePe, executed, ct).ConfigureAwait(false);
+
         string mountDir = Path.Combine(workspacePe, $"mount_{Guid.NewGuid():N}"[..14]);
         Directory.CreateDirectory(mountDir);
         bool mounted = false;
@@ -308,7 +360,7 @@ public sealed class WinPePatcherService(
             }
 
             mounted = true;
-            progress?.Report(new OperationProgress("注入 JsyOsPeAgent.exe 与 winpeshl.ini", 60, "Injecting agent and merging winpeshl.ini..."));
+            progress?.Report(new OperationProgress("注入 JsyOsPeAgent.exe 与 winpeshl.ini", 60, "Injecting agent, winpeshl.ini, startnet.cmd, and desktop shortcut..."));
 
             string sys32Dir = Path.Combine(mountDir, "Windows", "System32");
             Directory.CreateDirectory(sys32Dir);
@@ -324,6 +376,23 @@ public sealed class WinPePatcherService(
             string mergedIni = MergeWinpeshlIni(existingIni);
             await File.WriteAllTextAsync(iniPath, mergedIni, new UTF8Encoding(false), ct).ConfigureAwait(false);
             executed.Add($"Write-File \"{iniPath}\" (merged [LaunchApps])");
+
+            string startnetPath = Path.Combine(sys32Dir, "startnet.cmd");
+            await File.WriteAllTextAsync(startnetPath, BuildStartnetCmdContent(), new UTF8Encoding(false), ct).ConfigureAwait(false);
+            executed.Add($"Write-File \"{startnetPath}\"");
+
+            string defaultDesktopDir = Path.Combine(mountDir, "Users", "Default", "Desktop");
+            Directory.CreateDirectory(defaultDesktopDir);
+
+            string desktopCmdPath = Path.Combine(defaultDesktopDir, ShortcutCmdFallbackName);
+            await File.WriteAllTextAsync(desktopCmdPath, BuildDesktopFallbackCmdContent(), new UTF8Encoding(false), ct).ConfigureAwait(false);
+            executed.Add($"Write-File \"{desktopCmdPath}\"");
+
+            string desktopLnkPath = Path.Combine(defaultDesktopDir, ShortcutFileName);
+            if (TryCreateAgentShortcut(desktopLnkPath))
+            {
+                executed.Add($"Create-Shortcut \"{desktopLnkPath}\"");
+            }
 
             if (taskManifest is not null)
             {
@@ -350,21 +419,162 @@ public sealed class WinPePatcherService(
         }
         finally
         {
-            if (mounted && !committed)
+            if (!committed)
             {
+                if (mounted)
+                {
+                    try
+                    {
+                        string discardArgs = $"/English /Unmount-Wim /MountDir:\"{mountDir}\" /Discard";
+                        await runner.RunAsync("dism.exe", discardArgs, useOemCodePage: false, ct: CancellationToken.None).ConfigureAwait(false);
+                        executed.Add($"dism.exe {discardArgs}");
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Warn("WinPePatcherService", $"Failed to discard WIM mount {mountDir}: {ex.Message}");
+                    }
+                }
+
                 try
                 {
-                    string discardArgs = $"/English /Unmount-Wim /MountDir:\"{mountDir}\" /Discard";
-                    await runner.RunAsync("dism.exe", discardArgs, useOemCodePage: false, ct: CancellationToken.None).ConfigureAwait(false);
-                    executed.Add($"dism.exe {discardArgs}");
+                    const string cleanupArgs = "/English /Cleanup-Mountpoints";
+                    await runner.RunAsync("dism.exe", cleanupArgs, useOemCodePage: false, ct: CancellationToken.None).ConfigureAwait(false);
+                    executed.Add($"dism.exe {cleanupArgs}");
                 }
                 catch (Exception ex)
                 {
-                    log.Warn("WinPePatcherService", $"Failed to discard WIM mount {mountDir}: {ex.Message}");
+                    log.Warn("WinPePatcherService", $"Failed to cleanup DISM mountpoints: {ex.Message}");
                 }
             }
 
             TryDeleteDirectory(mountDir);
+        }
+    }
+
+    private async Task CleanupStaleDismMountsAsync(string workspacePe, List<string> executed, CancellationToken ct)
+    {
+        if (!Directory.Exists(workspacePe))
+        {
+            return;
+        }
+
+        string[] staleMountDirs;
+        try
+        {
+            staleMountDirs = Directory.GetDirectories(workspacePe, "mount_*", SearchOption.TopDirectoryOnly);
+        }
+        catch (Exception ex)
+        {
+            log.Warn("WinPePatcherService", $"Unable to enumerate stale mount dirs in {workspacePe}: {ex.Message}");
+            return;
+        }
+
+        if (staleMountDirs.Length == 0)
+        {
+            return;
+        }
+
+        foreach (string staleDir in staleMountDirs)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                string discardArgs = $"/English /Unmount-Wim /MountDir:\"{staleDir}\" /Discard";
+                await runner.RunAsync("dism.exe", discardArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
+                executed.Add($"dism.exe {discardArgs}");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.Warn("WinPePatcherService", $"Stale mount discard warning for {staleDir}: {ex.Message}");
+            }
+        }
+
+        try
+        {
+            const string cleanupArgs = "/English /Cleanup-Mountpoints";
+            await runner.RunAsync("dism.exe", cleanupArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
+            executed.Add($"dism.exe {cleanupArgs}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.Warn("WinPePatcherService", $"Cleanup-Mountpoints warning: {ex.Message}");
+        }
+
+        foreach (string staleDir in staleMountDirs)
+        {
+            TryDeleteDirectory(staleDir);
+        }
+    }
+
+    private static string BuildStartnetCmdContent() =>
+        "@echo off\r\nwpeinit\r\nstart \"\" \"%SYSTEMROOT%\\System32\\JsyOsPeAgent.exe\"\r\n";
+
+    private static string BuildDesktopFallbackCmdContent() =>
+        "@echo off\r\nstart \"\" \"%SYSTEMROOT%\\System32\\JsyOsPeAgent.exe\" --gui\r\n";
+
+    private bool TryCreateAgentShortcut(string lnkPath)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(lnkPath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null)
+            {
+                return false;
+            }
+
+            object? shell = Activator.CreateInstance(shellType);
+            if (shell is null)
+            {
+                return false;
+            }
+
+            object? shortcut = shellType.InvokeMember(
+                "CreateShortcut",
+                global::System.Reflection.BindingFlags.InvokeMethod,
+                null,
+                shell,
+                new object[] { lnkPath });
+
+            if (shortcut is null)
+            {
+                return false;
+            }
+
+            Type scType = shortcut.GetType();
+            scType.InvokeMember("TargetPath", global::System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { @"%SYSTEMROOT%\System32\JsyOsPeAgent.exe" });
+            scType.InvokeMember("Arguments", global::System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { "--gui" });
+            scType.InvokeMember("WorkingDirectory", global::System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { @"%SYSTEMROOT%\System32" });
+            scType.InvokeMember("Description", global::System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { "JSYOS 一键装机与维护工具" });
+            scType.InvokeMember("IconLocation", global::System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { @"%SYSTEMROOT%\System32\JsyOsPeAgent.exe,0" });
+            scType.InvokeMember("Save", global::System.Reflection.BindingFlags.InvokeMethod, null, shortcut, null);
+
+            if (Marshal.IsComObject(shortcut)) Marshal.ReleaseComObject(shortcut);
+            if (Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
+            return File.Exists(lnkPath);
+        }
+        catch (Exception ex)
+        {
+            log.Warn("WinPePatcherService", $"Failed to create Windows shortcut {lnkPath}: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static bool IsProtectedSystemWinRePath(string path)
+    {
+        try
+        {
+            string full = Path.GetFullPath(path);
+            return full.Contains(@"\Recovery\WindowsRE\", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -445,13 +655,20 @@ public sealed class WinPePatcherService(
 
     private static bool IsSameLaunchTarget(string entryLine, string exeFileName)
     {
-        string firstToken = entryLine.Trim().Trim('"');
-        int comma = firstToken.IndexOf(',');
-        if (comma >= 0)
+        string trimmed = entryLine.Trim();
+        string firstToken;
+        if (trimmed.StartsWith('"'))
         {
-            firstToken = firstToken[..comma].Trim().Trim('"');
+            int endQuote = trimmed.IndexOf('"', 1);
+            firstToken = endQuote > 1 ? trimmed[1..endQuote] : trimmed.Trim('"');
+        }
+        else
+        {
+            int sep = trimmed.IndexOfAny(new[] { ',', ' ', '\t' });
+            firstToken = sep >= 0 ? trimmed[..sep] : trimmed;
         }
 
+        firstToken = firstToken.Trim().Trim('"');
         return firstToken.EndsWith("\\" + exeFileName, StringComparison.OrdinalIgnoreCase) ||
                string.Equals(firstToken, exeFileName, StringComparison.OrdinalIgnoreCase);
     }

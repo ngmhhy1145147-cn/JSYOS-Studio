@@ -42,7 +42,9 @@ public sealed class UupDumpResolver : IUupDumpResolver
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
 
-            using var response = await _httpClient.GetAsync(url, timeoutCts.Token).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("User-Agent", "JSYOS-Studio/1.0");
+            using var response = await _httpClient.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 _log?.Warn("UupDump", $"UUP dump listid.php returned HTTP {(int)response.StatusCode}.");
@@ -50,6 +52,12 @@ public sealed class UupDumpResolver : IUupDumpResolver
             }
 
             string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            if (TryGetApiError(json, out string? apiError))
+            {
+                _log?.Warn("UupDump", $"UUP dump listid.php returned API error '{apiError}' for query '{searchQuery}'.");
+                return Array.Empty<UupBuildSummary>();
+            }
+
             return ParseSearchResponse(json);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -91,7 +99,9 @@ public sealed class UupDumpResolver : IUupDumpResolver
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
 
-            using var response = await _httpClient.GetAsync(url, timeoutCts.Token).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("User-Agent", "JSYOS-Studio/1.0");
+            using var response = await _httpClient.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 _log?.Warn("UupDump", $"UUP dump get.php returned HTTP {(int)response.StatusCode} for '{cleanId}'.");
@@ -104,6 +114,17 @@ public sealed class UupDumpResolver : IUupDumpResolver
             }
 
             string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            if (TryGetApiError(json, out string? apiError))
+            {
+                _log?.Warn("UupDump", $"UUP dump get.php returned API error '{apiError}' for '{cleanId}'.");
+                return new UupPackageResult(
+                    new UupBuildSummary(cleanId, string.Empty, string.Empty, string.Empty, string.Empty),
+                    cleanLang,
+                    cleanEdition,
+                    Array.Empty<UupDownloadFile>(),
+                    oneClickUrl);
+            }
+
             return ParseGetFilesResponse(json, cleanId, cleanLang, cleanEdition, oneClickUrl);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -329,6 +350,41 @@ public sealed class UupDumpResolver : IUupDumpResolver
         }
 
         return string.Empty;
+    }
+
+    /// <summary>
+    /// UUP dump responses represent multi-file UUP update sets that require uup-converter/aria2 assembly
+    /// into an ISO/WIM rather than a single directly deployable ESD/ISO file.
+    /// </summary>
+    public static bool IsMultiFileUupSet(UupPackageResult package) =>
+        package is not null && package.Files.Count > 1;
+
+    private static bool TryGetApiError(string json, out string? errorCode)
+    {
+        errorCode = null;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("response", out var respProp) &&
+                respProp.ValueKind == JsonValueKind.Object &&
+                respProp.TryGetProperty("error", out var errProp) &&
+                errProp.ValueKind == JsonValueKind.String)
+            {
+                errorCode = errProp.GetString();
+                return !string.IsNullOrWhiteSpace(errorCode);
+            }
+        }
+        catch
+        {
+            // Let downstream parser handle invalid JSON.
+        }
+
+        return false;
     }
 
     private static HttpClient CreateSharedHttpClient()

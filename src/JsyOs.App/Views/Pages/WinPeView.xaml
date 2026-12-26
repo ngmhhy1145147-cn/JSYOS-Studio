@@ -11,13 +11,45 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock Text="一键进 PE" Style="{StaticResource PageTitle}" />
-                    <TextBlock Text="按“获取/选择 PE 资产 → 配置 BCD 启动参数 → 写入或回滚”三步快速完成维护引导配置" Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+                    <TextBlock Text="支持全自动一键制作定制 WinPE 并重启直达，或按三步手动配置 BCD 与 WIM 引导" Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="高级选项 (PE Agent 注入与 GUID)..." Command="{Binding OpenWinPeAdvancedCommand}" Margin="0,0,10,0" />
                     <Button Content="重新扫描本机 PE 资产" Command="{Binding DiscoverAssetsCommand}" />
                 </StackPanel>
             </Grid>
+
+            <!-- Hero: True One-Click Enter Patched WinPE -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Border Style="{StaticResource StepBadgeBorder}">
+                                <TextBlock Text="全自动直达" Style="{StaticResource StepBadgeText}" />
+                            </Border>
+                            <TextBlock Text="一键进入 JSYOS 定制 WinPE 维护系统" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding OneClickPeStatusText}" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        <WrapPanel>
+                            <CheckBox Style="{StaticResource FluentToggleSwitch}"
+                                      Content="准备后立即重启直达 PE"
+                                      IsChecked="{Binding OneClickRebootImmediately}"
+                                      Margin="0,0,20,4" />
+                            <CheckBox Content="强制重新生成定制 WinPE (jsyos_pe_patched.wim)"
+                                      IsChecked="{Binding ForceRebuildPatchedPe}"
+                                      Margin="0,0,0,4" />
+                        </WrapPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="预览一键进 PE 计划" Command="{Binding PreviewOneClickEnterWinPeCommand}" Margin="0,0,10,0" />
+                        <Button Content="一键进入 PE" Style="{StaticResource PrimaryAccentButton}" Command="{Binding OneClickEnterWinPeCommand}" MinWidth="130" />
+                    </StackPanel>
+                </Grid>
+            </Border>
 
             <!-- Step 1: Select or Acquire WinPE Assets -->
             <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">

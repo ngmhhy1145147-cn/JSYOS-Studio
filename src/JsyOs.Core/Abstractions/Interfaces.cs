@@ -229,3 +229,36 @@ public interface IAutoModeService
     Task<OperationPlan> PreviewExecutionAsync(AutoModeExecutionRequest request, AppSettings settings, CancellationToken ct = default);
     Task<OperationResult> ExecuteAsync(AutoModeExecutionRequest request, AppSettings settings, IProgress<OperationProgress>? progress = null, CancellationToken ct = default);
 }
+
+public interface IOnlineImageResolver
+{
+    Task<IReadOnlyList<ResolvedDownloadCandidate>> FetchRecommendedImagesAsync(
+        string? osFilter = null,
+        string language = "zh-cn",
+        CancellationToken ct = default);
+
+    Task<ResolvedDownloadCandidate?> ResolveCatalogItemAsync(
+        CatalogItem item,
+        CancellationToken ct = default);
+}
+
+public interface IDriverBackupService
+{
+    Task<DriverBackupSummary?> InspectLatestBackupAsync(string workingDirectory, CancellationToken ct = default);
+    Task<OperationPlan> PreviewBackupAsync(string destinationDir, CancellationToken ct = default);
+    Task<OperationResult> BackupDriversAsync(string destinationDir, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default);
+    Task<OperationPlan> PreviewRestoreAsync(string sourceDriverDir, string? offlineTargetRoot = null, CancellationToken ct = default);
+    Task<OperationResult> RestoreDriversAsync(string sourceDriverDir, string? offlineTargetRoot, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default);
+}
+
+public interface IOneClickWinPeService
+{
+    Task<OperationPlan> PreviewEnterWinPeAsync(OneClickWinPeRequest request, CancellationToken ct = default);
+    Task<OperationResult> EnterWinPeAsync(OneClickWinPeRequest request, bool dryRun, IProgress<OperationProgress>? progress = null, CancellationToken ct = default);
+}
+
+public interface IOfflineWindowsPatcher
+{
+    Task<OperationResult> ApplyOfflinePatchesAsync(OfflineOobePatchRequest request, bool dryRun, CancellationToken ct = default);
+    Task<OperationResult> ExportWifiProfilesAsync(string destinationDir, bool dryRun, CancellationToken ct = default);
+}

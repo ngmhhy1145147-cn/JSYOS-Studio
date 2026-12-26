@@ -60,6 +60,75 @@ public sealed class UnattendAndDirectDeployTests
     }
 
     [Fact]
+    public void UnattendGenerator_SkipOobeStraightToDesktop_EmitsAllOobeTagsLabConfigSpecializeAndTweaks()
+    {
+        var opts = new UnattendOptions(
+            Edition: "Windows 11 Pro",
+            Architecture: "amd64",
+            ComputerName: "JSYOS-OOBE-TEST",
+            Locale: "zh-CN",
+            TimeZone: "China Standard Time",
+            BypassWin11Requirements: true,
+            SkipMicrosoftAccountAndForceLocalAdmin: true,
+            AdminUsername: "Admin",
+            AdminPassword: "",
+            AutoLogonAdmin: false, // SkipOobeStraightToDesktop alone must still enable AutoLogon + all 6 OOBE tags
+            DisableTelemetry: true,
+            RemoveBloatware: true,
+            SkipOobeStraightToDesktop: true,
+            ClassicContextMenu: true,
+            DisableDefender: true,
+            PreserveWifiProfiles: true);
+
+        string xml = UnattendGenerator.Generate(opts);
+        XDocument doc = XDocument.Parse(xml);
+        XNamespace ns = "urn:schemas-microsoft-com:unattend";
+
+        // 1. All 6 OOBE skip/privacy tags + SkipMachineOOBE=false & SkipUserOOBE=false
+        XElement oobe = doc.Descendants(ns + "OOBE").Single();
+        Assert.Equal("true", oobe.Element(ns + "HideEULAPage")?.Value);
+        Assert.Equal("true", oobe.Element(ns + "HideLocalAccountScreen")?.Value);
+        Assert.Equal("true", oobe.Element(ns + "HideOEMRegistrationScreen")?.Value);
+        Assert.Equal("true", oobe.Element(ns + "HideOnlineAccountScreens")?.Value);
+        Assert.Equal("true", oobe.Element(ns + "HideWirelessSetupInOOBE")?.Value);
+        Assert.Equal("3", oobe.Element(ns + "ProtectYourPC")?.Value);
+        Assert.Equal("false", oobe.Element(ns + "SkipMachineOOBE")?.Value);
+        Assert.Equal("false", oobe.Element(ns + "SkipUserOOBE")?.Value);
+
+        // 2. LocalAccounts + AutoLogon emitted
+        Assert.Single(doc.Descendants(ns + "LocalAccounts").Elements(ns + "LocalAccount"));
+        XElement autoLogon = doc.Descendants(ns + "AutoLogon").Single();
+        Assert.Equal("true", autoLogon.Element(ns + "Enabled")?.Value);
+        Assert.Equal("Admin", autoLogon.Element(ns + "Username")?.Value);
+
+        // 3. LabConfig emitted in BOTH windowsPE and specialize + MoSetup in specialize
+        XElement winPePass = doc.Descendants(ns + "settings").Single(s => (string?)s.Attribute("pass") == "windowsPE");
+        XElement specializePass = doc.Descendants(ns + "settings").Single(s => (string?)s.Attribute("pass") == "specialize");
+
+        string winPeText = winPePass.ToString();
+        string specText = specializePass.ToString();
+        foreach (string key in new[] { "BypassTPMCheck", "BypassRAMCheck", "BypassSecureBootCheck", "BypassCPUCheck", "BypassStorageCheck" })
+        {
+            Assert.Contains(key, winPeText, StringComparison.Ordinal);
+            Assert.Contains(key, specText, StringComparison.Ordinal);
+        }
+        Assert.Contains("AllowUpgradesWithUnsupportedTPMOrCPU", specText, StringComparison.Ordinal);
+        Assert.Contains("DisablePrivacyExperience", specText, StringComparison.Ordinal);
+        Assert.Contains("EnableFirstLogonAnimation", specText, StringComparison.Ordinal);
+
+        // 4. DisableDefender in specialize; ClassicContextMenu & PreserveWifiProfiles in FirstLogonCommands
+        Assert.Contains("DisableAntiSpyware", specText, StringComparison.Ordinal);
+        Assert.Contains("SpynetReporting", specText, StringComparison.Ordinal);
+        Assert.Contains("SubmitSamplesConsent", specText, StringComparison.Ordinal);
+
+        string firstLogonText = doc.Descendants(ns + "FirstLogonCommands").Single().ToString();
+        Assert.Contains("{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}", firstLogonText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("JsyOsWifiProfiles", firstLogonText, StringComparison.Ordinal);
+        Assert.Contains("netsh wlan add profile", firstLogonText, StringComparison.Ordinal);
+        Assert.Contains("Remove-AppxPackage", firstLogonText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void UnattendGenerator_SanitizesDoubleHyphenInEditionComment()
     {
         var opts = new UnattendOptions(Edition: "Win11 -- Pro --- Insider--");

@@ -44,12 +44,13 @@ public partial class App : Application
 
         var runner = new ProcessRunner(log);
         var subscriptionService = new MirrorSubscriptionService(log: log);
-        var catalogService = new CatalogService(log: log, subscriptionService: subscriptionService);
         var speedProber = new MirrorSpeedProber(log: log);
         var downloader = new ResumableDownloader(log: log, speedProber: speedProber);
         var mctResolver = new MctProductsXmlResolver(log: log, processRunner: runner);
         var msIsoResolver = new MicrosoftIsoApiResolver(log: log);
         var uupResolver = new UupDumpResolver(log: log);
+        var onlineImageResolver = new OnlineImageResolver(mctResolver, msIsoResolver, uupResolver, log);
+        var catalogService = new CatalogService(log: log, subscriptionService: subscriptionService, onlineResolver: onlineImageResolver);
         var externalToolManager = new ExternalToolManager(settingsService, runner, log);
         var aria2Engine = new Aria2DownloadEngine(externalToolManager, runner, log);
 
@@ -62,6 +63,9 @@ public partial class App : Application
         var wimImagingEngine = new WimImagingEngine(runner, log, externalToolManager);
         var winPePatcherService = new WinPePatcherService(runner, log, externalToolManager);
         var powerService = new PowerService(runner, log);
+        var oneClickWinPeService = new OneClickWinPeService(winPeAcquisitionService, winPePatcherService, winPeService, powerService, log);
+        var driverBackupService = new DriverBackupService(runner, log);
+        var offlineWindowsPatcher = new OfflineWindowsPatcher(runner, log);
         var bootControlService = new BootControlService(runner, bcdService, powerService, log, hardwareInspector);
         var vhdxBootService = new VhdxBootService(runner, diskInspector, bcdService, wimImagingEngine, log);
         var preflightService = new PreflightDiagnosticsService(hardwareInspector, diskInspector, log, diskGuidResolver, wimImagingEngine);
@@ -73,10 +77,12 @@ public partial class App : Application
             wimImagingEngine,
             diskGuidResolver,
             preflightService,
-            diskInspector);
+            diskInspector,
+            driverBackupService,
+            offlineWindowsPatcher);
         var usbCreatorService = new UsbCreatorService(runner, diskInspector, imageDeployService, log);
         var qemuPreviewService = new QemuPreviewService(externalToolManager, settingsService, log);
-        var systemBackupService = new SystemBackupService(runner, winPeService, log);
+        var systemBackupService = new SystemBackupService(runner, winPeService, log, diskGuidResolver);
         var userDataBackupService = new UserDataBackupService(log);
         var autoModeService = new AutoModeService(
             diskInspector,
@@ -85,7 +91,10 @@ public partial class App : Application
             imageDeployService,
             usbCreatorService,
             userDataBackupService,
-            log);
+            log,
+            oneClickWinPeService,
+            driverBackupService,
+            offlineWindowsPatcher);
 
         var dialogService = new DialogService();
         var ctx = new AppContextService(log, settingsService, dialogService)
@@ -108,7 +117,8 @@ public partial class App : Application
             bcdService,
             winPeAcquisitionService,
             winPePatcherService,
-            diskGuidResolver);
+            diskGuidResolver,
+            oneClickWinPeService);
 
         var osReinstallVm = new OsReinstallViewModel(
             ctx,
@@ -123,7 +133,8 @@ public partial class App : Application
             aria2Engine,
             imageDeployService,
             vhdxBootService,
-            preflightService);
+            preflightService,
+            onlineImageResolver);
 
         var usbCreatorVm = new UsbCreatorViewModel(
             ctx,
@@ -132,10 +143,22 @@ public partial class App : Application
             usbCreatorService,
             qemuPreviewService);
 
-        var systemBackupVm = new SystemBackupViewModel(ctx, systemBackupService, imageDeployService);
+        var systemBackupVm = new SystemBackupViewModel(ctx, systemBackupService, imageDeployService, diskGuidResolver);
         var userDataBackupVm = new UserDataBackupViewModel(ctx, userDataBackupService);
         var settingsVm = new SettingsViewModel(ctx, externalToolManager);
-        var autoModeVm = new AutoModeViewModel(ctx, autoModeService, imageDeployService);
+        var autoModeVm = new AutoModeViewModel(
+            ctx,
+            autoModeService,
+            imageDeployService,
+            onSwitchToFullMode: null,
+            onlineImageResolver: onlineImageResolver,
+            downloader: downloader,
+            oneClickWinPeService: oneClickWinPeService,
+            driverBackupService: driverBackupService,
+            offlinePatcher: offlineWindowsPatcher,
+            userDataBackupService: userDataBackupService,
+            systemBackupService: systemBackupService,
+            hardwareInspector: hardwareInspector);
 
         var mainVm = new MainViewModel(
             ctx,

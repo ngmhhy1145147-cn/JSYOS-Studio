@@ -19,9 +19,19 @@ public sealed class ImageDeployService(
     IWimImagingEngine? wimEngine = null,
     IDiskGuidResolver? diskGuidResolver = null,
     IPreflightDiagnosticsService? preflightService = null,
-    IDiskInspector? diskInspector = null) : IImageDeployService, IDirectDeployService
+    IDiskInspector? diskInspector = null,
+    IDriverBackupService? driverBackupService = null,
+    IOfflineWindowsPatcher? offlinePatcher = null) : IImageDeployService, IDirectDeployService
 {
+    private const string DefaultPeLoaderGuid = "{0db61bc1-4b2f-4c2e-b2c2-282841c096b4}";
+    private const string DefaultPeSdiGuid = "{97f54654-9745-4b9c-aeab-907558fe1510}";
+    private const string EspTypeGuid = "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}";
     private static readonly byte[] WimMagic = "MSWIM\0\0\0"u8.ToArray();
+    private static readonly JsonSerializerOptions PeTaskJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
     private readonly IBcdService _bcdService = bcdService ?? new BcdService(runner, log);
     private readonly IWimImagingEngine _wimEngine = wimEngine ?? new WimImagingEngine(runner, log);
     private readonly IDiskGuidResolver _diskGuidResolver = diskGuidResolver ?? new DiskGuidResolver(log);
@@ -163,8 +173,16 @@ public sealed class ImageDeployService(
             BlockingReason: null);
     }
 
+    public Task<OperationResult> PrepareDeploymentAsync(
+        DeploymentRequest request,
+        bool dryRun,
+        IProgress<OperationProgress>? progress = null,
+        CancellationToken ct = default) =>
+        PrepareDeploymentAsync(request, unattendOptions: null, dryRun, progress, ct);
+
     public async Task<OperationResult> PrepareDeploymentAsync(
         DeploymentRequest request,
+        UnattendOptions? unattendOptions,
         bool dryRun,
         IProgress<OperationProgress>? progress = null,
         CancellationToken ct = default)
@@ -213,34 +231,91 @@ public sealed class ImageDeployService(
             artifacts.Add(stagedImagePath);
         }
 
+        string? driversDir = null;
         if (!dryRun && request.ExportDrivers)
         {
-            progress?.Report(new OperationProgress("导出当前系统驱动", 55, "Exporting online drivers via DISM..."));
+            progress?.Report(new OperationProgress("导出当前系统驱动", 55, "Exporting online drivers..."));
             string drvDir = Path.Combine(workDir, "driverbackup");
-            Directory.CreateDirectory(drvDir);
-            string dismArgs = $"/English /Online /Export-Driver /Destination:\"{drvDir}\"";
-            ProcessResult drvRes = await runner.RunAsync("dism.exe", dismArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
-            executed.Add($"dism.exe {dismArgs}");
-            if (drvRes.ExitCode != 0)
+            if (driverBackupService is not null)
             {
-                return new OperationResult(false, "导出系统驱动失败。", executed, artifacts, drvRes.StandardError + drvRes.StandardOutput);
+                OperationResult drvRes = await driverBackupService.BackupDriversAsync(drvDir, dryRun: false, progress, ct).ConfigureAwait(false);
+                executed.AddRange(drvRes.ExecutedCommands);
+                artifacts.AddRange(drvRes.ProducedArtifacts);
+                if (!drvRes.Success)
+                {
+                    return new OperationResult(false, "导出系统驱动失败。", executed, artifacts, drvRes.ErrorDetail ?? drvRes.Summary);
+                }
             }
-            artifacts.Add(drvDir);
+            else
+            {
+                Directory.CreateDirectory(drvDir);
+                string dismArgs = $"/English /Online /Export-Driver /Destination:\"{drvDir}\"";
+                ProcessResult drvRes = await runner.RunAsync("dism.exe", dismArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
+                executed.Add($"dism.exe {dismArgs}");
+                if (drvRes.ExitCode != 0)
+                {
+                    return new OperationResult(false, "导出系统驱动失败。", executed, artifacts, drvRes.StandardError + drvRes.StandardOutput);
+                }
+                artifacts.Add(drvDir);
+            }
+            driversDir = drvDir;
         }
 
-        if (request.InjectUnattend)
+        string? wifiBackupDir = null;
+        if (!dryRun && (unattendOptions?.PreserveWifiProfiles ?? false))
+        {
+            progress?.Report(new OperationProgress("导出 WiFi 网络配置", 65, "Exporting saved WiFi profiles..."));
+            string wifiDir = Path.Combine(workDir, "wifibackup");
+            if (offlinePatcher is not null)
+            {
+                OperationResult wifiRes = await offlinePatcher.ExportWifiProfilesAsync(wifiDir, dryRun: false, ct).ConfigureAwait(false);
+                executed.AddRange(wifiRes.ExecutedCommands);
+                artifacts.AddRange(wifiRes.ProducedArtifacts);
+            }
+            else
+            {
+                Directory.CreateDirectory(wifiDir);
+                string netshArgs = $"wlan export profile key=clear folder=\"{wifiDir}\"";
+                await runner.RunAsync("netsh.exe", netshArgs, useOemCodePage: true, ct: ct).ConfigureAwait(false);
+                executed.Add($"netsh.exe {netshArgs}");
+            }
+            if (Directory.Exists(wifiDir) && Directory.EnumerateFiles(wifiDir, "*.xml", SearchOption.TopDirectoryOnly).Any())
+            {
+                wifiBackupDir = wifiDir;
+            }
+        }
+
+        string? unattendPath = null;
+        if (request.InjectUnattend || unattendOptions is not null)
         {
             progress?.Report(new OperationProgress("生成无人值守应答文件", 75, "Writing autounattend.xml..."));
-            string unattendPath = Path.Combine(workDir, "autounattend.xml");
-            string xml = GenerateUnattendXml(detectedEdition, detectedArch, request.ComputerName, request.Locale);
+            unattendPath = Path.Combine(workDir, "autounattend.xml");
+            string xml;
+            if (unattendOptions is not null)
+            {
+                UnattendOptions resolvedOpts = unattendOptions with
+                {
+                    Edition = string.IsNullOrWhiteSpace(unattendOptions.Edition) ? detectedEdition : unattendOptions.Edition,
+                    Architecture = string.IsNullOrWhiteSpace(unattendOptions.Architecture) ? NormalizeArchForUnattend(detectedArch) : NormalizeArchForUnattend(unattendOptions.Architecture),
+                    ComputerName = string.IsNullOrWhiteSpace(unattendOptions.ComputerName) ? request.ComputerName : unattendOptions.ComputerName,
+                    Locale = string.IsNullOrWhiteSpace(unattendOptions.Locale) ? request.Locale : unattendOptions.Locale
+                };
+                xml = GenerateUnattendXml(resolvedOpts);
+            }
+            else
+            {
+                xml = GenerateUnattendXml(detectedEdition, detectedArch, request.ComputerName, request.Locale);
+            }
+
             await File.WriteAllTextAsync(unattendPath, xml, new UTF8Encoding(false), ct).ConfigureAwait(false);
             executed.Add($"Write-File \"{unattendPath}\"");
             artifacts.Add(unattendPath);
         }
 
-        progress?.Report(new OperationProgress("写入 WinPE 任务配置", 90, "Writing task.json and task.ini..."));
+        progress?.Report(new OperationProgress("写入 WinPE 任务配置", 90, "Writing jsyos_pe_task.json, task.json and task.ini..."));
         string taskJsonPath = Path.Combine(workDir, "task.json");
         string taskIniPath = Path.Combine(workDir, "task.ini");
+        string peTaskJsonPath = Path.Combine(workDir, "jsyos_pe_task.json");
 
         var taskPayload = new
         {
@@ -274,10 +349,26 @@ public sealed class ImageDeployService(
             index={request.ImageIndex}
             target={request.TargetPartitionRoot}
             nvmeusb3={(request.InjectWin7NvmeUsb3 ? 1 : 0)}
-            unattend={(request.InjectUnattend ? Path.Combine(workDir, "autounattend.xml") : "")}
+            unattend={(unattendPath ?? "")}
             """;
         await File.WriteAllTextAsync(taskIniPath, taskIni, new UTF8Encoding(false), ct).ConfigureAwait(false);
         artifacts.Add(taskIniPath);
+
+        PeTaskManifest peManifest = await BuildSetupPeTaskManifestAsync(
+            request,
+            stagedImagePath,
+            driversDir,
+            unattendPath,
+            wifiBackupDir,
+            unattendOptions,
+            dryRun,
+            ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(
+            peTaskJsonPath,
+            JsonSerializer.Serialize(peManifest, PeTaskJsonOptions),
+            new UTF8Encoding(false),
+            ct).ConfigureAwait(false);
+        artifacts.Add(peTaskJsonPath);
 
         progress?.Report(new OperationProgress("校验 WinPE BCD 引导环境", 92, "Checking/provisioning WinPE BCD entry..."));
         var peAssets = await winPeService.DiscoverLocalPeAssetsAsync(ct).ConfigureAwait(false);
@@ -334,8 +425,8 @@ public sealed class ImageDeployService(
                 MenuLabel: "JSYOS WinPE 维护系统",
                 TimeoutSeconds: 10,
                 BootMode: BcdBootMode.AddLast,
-                LoaderGuid: "{0db61bc1-4b2f-4c2e-b2c2-282841c096b4}",
-                SdiGuid: "{97f54654-9745-4b9c-aeab-907558fe1510}");
+                LoaderGuid: DefaultPeLoaderGuid,
+                SdiGuid: DefaultPeSdiGuid);
 
             OperationResult peResult = await winPeService.ProvisionAsync(peRequest, dryRun: false, progress, ct).ConfigureAwait(false);
             executed.AddRange(peResult.ExecutedCommands);
@@ -359,6 +450,194 @@ public sealed class ImageDeployService(
             Summary: $"部署任务已就绪（目标 {request.TargetPartitionRoot}，镜像索引 {request.ImageIndex}，{winPeSummary}），请重启进入 WinPE 执行安装。",
             ExecutedCommands: executed,
             ProducedArtifacts: artifacts);
+    }
+
+    private async Task<PeTaskManifest> BuildSetupPeTaskManifestAsync(
+        DeploymentRequest request,
+        string stagedImagePath,
+        string? driversDir,
+        string? unattendPath,
+        string? wifiBackupDir,
+        UnattendOptions? unattendOptions,
+        bool dryRun,
+        CancellationToken ct)
+    {
+        IReadOnlyList<DiskPartitionGuidInfo> allParts = Array.Empty<DiskPartitionGuidInfo>();
+        try
+        {
+            allParts = await _diskGuidResolver.GetAllPartitionGuidsAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.Warn("ImageDeployService", $"GUID resolution skipped during task manifest build: {ex.Message}");
+        }
+
+        string targetDrive = NormalizeDrivePrefix(request.TargetPartitionRoot);
+        DiskPartitionGuidInfo? targetPart = allParts.FirstOrDefault(p =>
+            string.Equals(p.DriveLetter, targetDrive, StringComparison.OrdinalIgnoreCase));
+
+        string sourceDrive = NormalizeDrivePrefix(Path.GetPathRoot(stagedImagePath));
+        DiskPartitionGuidInfo? sourcePart = allParts.FirstOrDefault(p =>
+            string.Equals(p.DriveLetter, sourceDrive, StringComparison.OrdinalIgnoreCase));
+
+        string workDir = Path.GetFullPath(request.WorkingDirectory);
+        string workDrive = NormalizeDrivePrefix(Path.GetPathRoot(workDir));
+        DiskPartitionGuidInfo? assetsPart = string.IsNullOrEmpty(workDrive)
+            ? null
+            : allParts.FirstOrDefault(p => string.Equals(p.DriveLetter, workDrive, StringComparison.OrdinalIgnoreCase));
+
+        if (assetsPart is null && !string.IsNullOrEmpty(workDrive))
+        {
+            try
+            {
+                assetsPart = await _diskGuidResolver.ResolveByDriveLetterAsync(workDrive, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.Warn("ImageDeployService", $"Assets drive GUID lookup failed for {workDrive}: {ex.Message}");
+            }
+        }
+
+        bool hasAssetsGuid = assetsPart is not null &&
+            (!string.IsNullOrWhiteSpace(assetsPart.DiskGuid) || !string.IsNullOrWhiteSpace(assetsPart.PartitionGuid));
+
+        string? assetsDiskGuid = hasAssetsGuid ? assetsPart!.DiskGuid : null;
+        string? assetsPartitionGuid = hasAssetsGuid ? assetsPart!.PartitionGuid : null;
+        string assetsBaseDrive = hasAssetsGuid ? workDrive : sourceDrive;
+
+        string? effectiveDriversDir = driversDir;
+        string? effectiveUnattendPath = unattendPath;
+        string? effectiveWifiDir = wifiBackupDir;
+
+        if (!hasAssetsGuid && !dryRun && !string.IsNullOrEmpty(sourceDrive) &&
+            !string.Equals(workDrive, sourceDrive, StringComparison.OrdinalIgnoreCase))
+        {
+            string? imageDir = Path.GetDirectoryName(stagedImagePath);
+            if (!string.IsNullOrEmpty(imageDir) && Directory.Exists(imageDir))
+            {
+                string stageAssetsDir = Path.Combine(imageDir, "_jsyos_assets");
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(driversDir) && Directory.Exists(driversDir))
+                    {
+                        string dstDrivers = Path.Combine(stageAssetsDir, "driverbackup");
+                        CopyDirectoryRecursive(driversDir, dstDrivers);
+                        effectiveDriversDir = dstDrivers;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(unattendPath) && File.Exists(unattendPath))
+                    {
+                        Directory.CreateDirectory(stageAssetsDir);
+                        string dstUnattend = Path.Combine(stageAssetsDir, "autounattend.xml");
+                        File.Copy(unattendPath, dstUnattend, overwrite: true);
+                        effectiveUnattendPath = dstUnattend;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(wifiBackupDir) && Directory.Exists(wifiBackupDir))
+                    {
+                        string dstWifi = Path.Combine(stageAssetsDir, "wifibackup");
+                        CopyDirectoryRecursive(wifiBackupDir, dstWifi);
+                        effectiveWifiDir = dstWifi;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log.Warn("ImageDeployService", $"Fallback copy of assets alongside staged image failed: {ex.Message}");
+                }
+            }
+        }
+
+        DiskPartitionGuidInfo? espPart = null;
+        if (targetPart is not null && targetPart.PartitionStyle == PartitionStyle.Gpt)
+        {
+            espPart = allParts.FirstOrDefault(p =>
+                p.DiskNumber == targetPart.DiskNumber &&
+                string.Equals(p.GptTypeGuid, EspTypeGuid, StringComparison.OrdinalIgnoreCase))
+                ?? allParts.FirstOrDefault(p => string.Equals(p.GptTypeGuid, EspTypeGuid, StringComparison.OrdinalIgnoreCase));
+        }
+
+        string bootMode = targetPart?.PartitionStyle == PartitionStyle.Mbr ? "BIOS" : "UEFI";
+
+        return new PeTaskManifest(
+            SchemaVersion: 1,
+            TaskId: $"deploy-{DateTime.UtcNow:yyyyMMddHHmmss}",
+            Mode: "setup",
+            CreatedUtc: DateTime.UtcNow,
+            CountdownSeconds: 5,
+            TargetDiskGuid: targetPart?.DiskGuid ?? string.Empty,
+            TargetPartitionGuid: targetPart?.PartitionGuid ?? string.Empty,
+            TargetDiskNumber: targetPart?.DiskNumber ?? -1,
+            TargetPartitionNumber: targetPart?.PartitionNumber ?? 0,
+            TargetPartitionOffsetBytes: targetPart?.OffsetBytes ?? 0,
+            TargetFallbackDrive: targetDrive,
+            FormatTargetBeforeApply: false,
+            FormatFileSystem: "NTFS",
+            SourceDiskGuid: sourcePart?.DiskGuid ?? string.Empty,
+            SourcePartitionGuid: sourcePart?.PartitionGuid ?? string.Empty,
+            SourceImageRelativePath: MakeVolumeRelativePath(stagedImagePath, sourceDrive),
+            SourceImageFallbackPath: stagedImagePath,
+            ImageIndex: Math.Max(1, request.ImageIndex),
+            EspDiskGuid: bootMode == "UEFI" ? espPart?.DiskGuid : null,
+            EspPartitionGuid: bootMode == "UEFI" ? espPart?.PartitionGuid : null,
+            DriversRelativePath: MakeVolumeRelativePathIfSameDrive(effectiveDriversDir, assetsBaseDrive),
+            UnattendRelativePath: MakeVolumeRelativePathIfSameDrive(effectiveUnattendPath, assetsBaseDrive),
+            BootRepairMode: bootMode,
+            AutoRebootAfterComplete: true,
+            RemoveTempPeEntryOnComplete: true,
+            PeBcdLoaderGuid: DefaultPeLoaderGuid,
+            PeBcdSdiGuid: DefaultPeSdiGuid,
+            WifiProfilesRelativePath: MakeVolumeRelativePathIfSameDrive(effectiveWifiDir, assetsBaseDrive),
+            SkipOobeStraightToDesktop: unattendOptions?.SkipOobeStraightToDesktop ?? false,
+            BypassWin11Requirements: unattendOptions?.BypassWin11Requirements ?? true,
+            ClassicContextMenu: unattendOptions?.ClassicContextMenu ?? false,
+            DisableTelemetry: unattendOptions?.DisableTelemetry ?? false,
+            RemoveBloatware: unattendOptions?.RemoveBloatware ?? false,
+            DisableDefender: unattendOptions?.DisableDefender ?? false,
+            AssetsDiskGuid: assetsDiskGuid,
+            AssetsPartitionGuid: assetsPartitionGuid);
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string destinationDir)
+    {
+        Directory.CreateDirectory(destinationDir);
+        foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            File.Copy(file, Path.Combine(destinationDir, Path.GetFileName(file)), overwrite: true);
+        }
+
+        foreach (string subDir in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            CopyDirectoryRecursive(subDir, Path.Combine(destinationDir, Path.GetFileName(subDir)));
+        }
+    }
+
+    private static string MakeVolumeRelativePath(string fullPath, string driveColon)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return string.Empty;
+        }
+
+        string full = Path.GetFullPath(fullPath);
+        if (!string.IsNullOrEmpty(driveColon) &&
+            full.StartsWith(driveColon, StringComparison.OrdinalIgnoreCase) &&
+            full.Length > 2)
+        {
+            return "\\" + full[2..].TrimStart('\\');
+        }
+
+        return string.Empty;
+    }
+
+    private static string? MakeVolumeRelativePathIfSameDrive(string? fullPath, string sourceDriveColon)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || string.IsNullOrWhiteSpace(sourceDriveColon))
+        {
+            return null;
+        }
+
+        string rel = MakeVolumeRelativePath(fullPath, sourceDriveColon);
+        return string.IsNullOrWhiteSpace(rel) ? null : rel;
     }
 
     public async Task<OperationPlan> PreviewDirectDeployAsync(
@@ -734,39 +1013,88 @@ public sealed class ImageDeployService(
             {
                 progress?.Report(new OperationProgress("导出并注入主机驱动", 75, "Exporting and injecting drivers..."));
                 string drvDir = Path.Combine(workDir, "driverbackup");
-                Directory.CreateDirectory(drvDir);
-                string exportArgs = $"/English /Online /Export-Driver /Destination:\"{drvDir}\"";
-                ProcessResult exportRes = await runner.RunAsync("dism.exe", exportArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
-                executed.Add($"dism.exe {exportArgs}");
-                if (exportRes.ExitCode != 0)
+                if (driverBackupService is not null)
                 {
-                    return new OperationResult(false, "导出在线驱动失败。", executed, artifacts, exportRes.StandardError + exportRes.StandardOutput);
-                }
+                    OperationResult exportRes = await driverBackupService.BackupDriversAsync(drvDir, dryRun: false, progress, ct).ConfigureAwait(false);
+                    executed.AddRange(exportRes.ExecutedCommands);
+                    artifacts.AddRange(exportRes.ProducedArtifacts);
+                    if (!exportRes.Success)
+                    {
+                        return new OperationResult(false, "导出在线驱动失败。", executed, artifacts, exportRes.ErrorDetail ?? exportRes.Summary);
+                    }
 
-                string addDrvArgs = $"/English /Image:\"{targetDrive}\" /Add-Driver /Driver:\"{drvDir}\" /Recurse";
-                ProcessResult addRes = await runner.RunAsync("dism.exe", addDrvArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
-                executed.Add($"dism.exe {addDrvArgs}");
-                if (addRes.ExitCode != 0)
-                {
-                    log.Warn("ImageDeployService", $"Driver injection exited with {addRes.ExitCode}: {addRes.StandardOutput}");
+                    OperationResult restoreRes = await driverBackupService.RestoreDriversAsync(drvDir, targetDrive, dryRun: false, progress, ct).ConfigureAwait(false);
+                    executed.AddRange(restoreRes.ExecutedCommands);
+                    if (!restoreRes.Success)
+                    {
+                        log.Warn("ImageDeployService", $"Driver injection warning: {restoreRes.ErrorDetail ?? restoreRes.Summary}");
+                    }
                 }
-                artifacts.Add(drvDir);
+                else
+                {
+                    Directory.CreateDirectory(drvDir);
+                    string exportArgs = $"/English /Online /Export-Driver /Destination:\"{drvDir}\"";
+                    ProcessResult exportRes = await runner.RunAsync("dism.exe", exportArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
+                    executed.Add($"dism.exe {exportArgs}");
+                    if (exportRes.ExitCode != 0)
+                    {
+                        return new OperationResult(false, "导出在线驱动失败。", executed, artifacts, exportRes.StandardError + exportRes.StandardOutput);
+                    }
+
+                    string addDrvArgs = $"/English /Image:\"{targetDrive}\" /Add-Driver /Driver:\"{drvDir}\" /Recurse";
+                    ProcessResult addRes = await runner.RunAsync("dism.exe", addDrvArgs, useOemCodePage: false, ct: ct).ConfigureAwait(false);
+                    executed.Add($"dism.exe {addDrvArgs}");
+                    if (addRes.ExitCode != 0)
+                    {
+                        log.Warn("ImageDeployService", $"Driver injection exited with {addRes.ExitCode}: {addRes.StandardOutput}");
+                    }
+                    artifacts.Add(drvDir);
+                }
             }
 
             if (request.InjectUnattend || unattendOptions is not null)
             {
-                progress?.Report(new OperationProgress("写入无人值守应答文件", 82, "Writing Panther\\unattend.xml..."));
+                progress?.Report(new OperationProgress("写入无人值守应答文件与离线配置", 82, "Writing Panther\\unattend.xml and applying offline registry patches..."));
                 UnattendOptions opts = unattendOptions ?? new UnattendOptions(
                     ComputerName: request.ComputerName,
                     Locale: request.Locale);
-                string xml = UnattendGenerator.Generate(opts);
 
-                string pantherDir = Path.Combine(targetRoot, "Windows", "Panther");
-                Directory.CreateDirectory(pantherDir);
-                string targetUnattend = Path.Combine(pantherDir, "unattend.xml");
-                await File.WriteAllTextAsync(targetUnattend, xml, new UTF8Encoding(false), ct).ConfigureAwait(false);
-                executed.Add($"Write-File \"{targetUnattend}\"");
-                artifacts.Add(targetUnattend);
+                if (offlinePatcher is not null)
+                {
+                    string? wifiDir = null;
+                    if (opts.PreserveWifiProfiles)
+                    {
+                        string candidateWifi = Path.Combine(workDir, "wifibackup");
+                        OperationResult wifiRes = await offlinePatcher.ExportWifiProfilesAsync(candidateWifi, dryRun: false, ct).ConfigureAwait(false);
+                        executed.AddRange(wifiRes.ExecutedCommands);
+                        artifacts.AddRange(wifiRes.ProducedArtifacts);
+                        if (Directory.Exists(candidateWifi) && Directory.EnumerateFiles(candidateWifi, "*.xml", SearchOption.TopDirectoryOnly).Any())
+                        {
+                            wifiDir = candidateWifi;
+                        }
+                    }
+
+                    OperationResult patchRes = await offlinePatcher.ApplyOfflinePatchesAsync(
+                        new OfflineOobePatchRequest(targetRoot, opts, wifiDir),
+                        dryRun: false,
+                        ct).ConfigureAwait(false);
+                    executed.AddRange(patchRes.ExecutedCommands);
+                    artifacts.AddRange(patchRes.ProducedArtifacts);
+                    if (!patchRes.Success)
+                    {
+                        log.Warn("ImageDeployService", $"Offline patch warning: {patchRes.ErrorDetail ?? patchRes.Summary}");
+                    }
+                }
+                else
+                {
+                    string xml = UnattendGenerator.Generate(opts);
+                    string pantherDir = Path.Combine(targetRoot, "Windows", "Panther");
+                    Directory.CreateDirectory(pantherDir);
+                    string targetUnattend = Path.Combine(pantherDir, "unattend.xml");
+                    await File.WriteAllTextAsync(targetUnattend, xml, new UTF8Encoding(false), ct).ConfigureAwait(false);
+                    executed.Add($"Write-File \"{targetUnattend}\"");
+                    artifacts.Add(targetUnattend);
+                }
             }
 
             progress?.Report(new OperationProgress("备份当前系统 BCD 并修复引导", 88, "Exporting BCD backup and running bcdboot /d..."));

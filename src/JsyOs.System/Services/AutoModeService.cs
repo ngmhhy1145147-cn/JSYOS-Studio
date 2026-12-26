@@ -14,7 +14,10 @@ public sealed class AutoModeService(
     IDirectDeployService directDeployService,
     IUsbCreatorService usbCreatorService,
     IUserDataBackupService userDataBackupService,
-    ILogService log) : IAutoModeService
+    ILogService log,
+    IOneClickWinPeService? oneClickWinPeService = null,
+    IDriverBackupService? driverBackupService = null,
+    IOfflineWindowsPatcher? offlinePatcher = null) : IAutoModeService
 {
     private const string DefaultLoaderGuid = "{0db61bc1-4b2f-4c2e-b2c2-282841c096b4}";
     private const string DefaultSdiGuid = "{97f54654-9745-4b9c-aeab-907558fe1510}";
@@ -501,6 +504,28 @@ public sealed class AutoModeService(
 
         if (IsSystemOrBootTarget(targetRoot, disks))
         {
+            UnattendOptions autoUnattend = BuildAutoUnattendOptions(settings, request.Defaults);
+            if (imageDeployService is ImageDeployService concreteDeploy)
+            {
+                return await concreteDeploy.PrepareDeploymentAsync(deployReq, autoUnattend, request.DryRun, progress, ct).ConfigureAwait(false);
+            }
+
+            if (!request.DryRun && request.Defaults.ExportDrivers && driverBackupService is not null)
+            {
+                string drvDir = Path.Combine(deployReq.WorkingDirectory, "driverbackup");
+                OperationResult drvRes = await driverBackupService.BackupDriversAsync(drvDir, dryRun: false, progress, ct).ConfigureAwait(false);
+                if (!drvRes.Success)
+                {
+                    return drvRes;
+                }
+            }
+
+            if (!request.DryRun && autoUnattend.PreserveWifiProfiles && offlinePatcher is not null)
+            {
+                string wifiDir = Path.Combine(deployReq.WorkingDirectory, "wifibackup");
+                await offlinePatcher.ExportWifiProfilesAsync(wifiDir, dryRun: false, ct).ConfigureAwait(false);
+            }
+
             return await imageDeployService.PrepareDeploymentAsync(deployReq, request.DryRun, progress, ct).ConfigureAwait(false);
         }
 
@@ -524,6 +549,18 @@ public sealed class AutoModeService(
         AppSettings settings,
         CancellationToken ct)
     {
+        if (oneClickWinPeService is not null && string.IsNullOrWhiteSpace(request.PeWimPath))
+        {
+            OneClickWinPeRequest oneClickReq = BuildOneClickWinPeRequest(request, settings);
+            OperationPlan oneClickPlan = await oneClickWinPeService.PreviewEnterWinPeAsync(oneClickReq, ct).ConfigureAwait(false);
+            return oneClickPlan with
+            {
+                OperationName = "Auto Mode One-Click WinPE Provision",
+                IsDestructive = true,
+                DryRun = request.DryRun
+            };
+        }
+
         WinPeProvisionRequest peReq = BuildWinPeProvisionRequest(request, settings);
         OperationPlan plan = await winPeService.PreviewProvisionAsync(peReq, ct).ConfigureAwait(false);
         return plan with
@@ -544,6 +581,12 @@ public sealed class AutoModeService(
         if (!plan.CanExecute)
         {
             return new OperationResult(false, plan.BlockingReason ?? "WinPE 配置校验失败。", Array.Empty<string>(), Array.Empty<string>(), plan.BlockingReason);
+        }
+
+        if (oneClickWinPeService is not null && string.IsNullOrWhiteSpace(request.PeWimPath))
+        {
+            OneClickWinPeRequest oneClickReq = BuildOneClickWinPeRequest(request, settings);
+            return await oneClickWinPeService.EnterWinPeAsync(oneClickReq, request.DryRun, progress, ct).ConfigureAwait(false);
         }
 
         WinPeProvisionRequest peReq = BuildWinPeProvisionRequest(request, settings);
@@ -781,6 +824,27 @@ public sealed class AutoModeService(
             BypassWin11Requirements = defaults.BypassWin11Requirements,
             SkipMicrosoftAccountAndForceLocalAdmin = defaults.ForceLocalAdmin
         };
+    }
+
+    private static OneClickWinPeRequest BuildOneClickWinPeRequest(AutoModeExecutionRequest request, AppSettings settings)
+    {
+        string workDir = string.IsNullOrWhiteSpace(settings.WorkingDirectory)
+            ? AppPaths.DefaultWorkspaceDir
+            : settings.WorkingDirectory;
+        string label = string.IsNullOrWhiteSpace(settings.BcdMenuLabel) ? "JSYOS WinPE 维护系统" : settings.BcdMenuLabel;
+        string agentExe = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "JsyOsPeAgent.exe"),
+            Path.Combine(AppPaths.RootDir, "app", "JsyOsPeAgent.exe")
+        }.FirstOrDefault(File.Exists) ?? Path.Combine(AppPaths.RootDir, "app", "JsyOsPeAgent.exe");
+
+        return new OneClickWinPeRequest(
+            WorkspaceDirectory: workDir,
+            PeAgentExePath: agentExe,
+            MenuLabel: label,
+            TimeoutSeconds: Math.Max(0, request.Defaults.BcdTimeoutSeconds),
+            ForceRebuildPatchedPe: false,
+            RebootImmediately: false);
     }
 
     private static WinPeProvisionRequest BuildWinPeProvisionRequest(AutoModeExecutionRequest request, AppSettings settings)

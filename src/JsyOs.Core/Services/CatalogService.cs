@@ -19,12 +19,14 @@ public sealed class CatalogService : ICatalogService
     private readonly HttpClient _httpClient;
     private readonly ILogService? _log;
     private readonly IMirrorSubscriptionService? _subscriptionService;
+    private readonly IOnlineImageResolver? _onlineResolver;
 
     public CatalogService(
         string? catalogFilePath = null,
         HttpClient? httpClient = null,
         ILogService? log = null,
-        IMirrorSubscriptionService? subscriptionService = null)
+        IMirrorSubscriptionService? subscriptionService = null,
+        IOnlineImageResolver? onlineResolver = null)
     {
         bool useDefaultCatalog = string.IsNullOrWhiteSpace(catalogFilePath);
         _catalogFilePath = useDefaultCatalog
@@ -35,6 +37,7 @@ public sealed class CatalogService : ICatalogService
         _subscriptionService = subscriptionService ?? (useDefaultCatalog
             ? new MirrorSubscriptionService(AppPaths.SubscriptionsFilePath, _httpClient, _log)
             : null);
+        _onlineResolver = onlineResolver;
     }
 
     public async Task<IReadOnlyList<CatalogItem>> LoadCatalogAsync(string? remoteOverrideUrl = null, CancellationToken ct = default)
@@ -101,6 +104,35 @@ public sealed class CatalogService : ICatalogService
         }
 
         return items;
+    }
+
+    public async Task<CatalogItem> ResolveItemOnlineAsync(CatalogItem item, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        if (!string.IsNullOrWhiteSpace(item.DirectDownloadUrl) || item.IsWinPe)
+        {
+            return item;
+        }
+
+        IOnlineImageResolver resolver = _onlineResolver ?? new OnlineImageResolver(log: _log);
+        ResolvedDownloadCandidate? resolved = await resolver.ResolveCatalogItemAsync(item, ct).ConfigureAwait(false);
+        if (resolved is null || resolved.MirrorUrls.Count == 0)
+        {
+            return item;
+        }
+
+        return item with
+        {
+            Title = resolved.Title,
+            Version = resolved.Version,
+            ExpectedSizeBytes = resolved.ExpectedSizeBytes > 0 ? resolved.ExpectedSizeBytes : item.ExpectedSizeBytes,
+            ExpectedSha256 = resolved.ExpectedSha256 ?? item.ExpectedSha256,
+            ExpectedSha1 = resolved.ExpectedSha1 ?? item.ExpectedSha1,
+            ExpectedMd5 = resolved.ExpectedMd5 ?? item.ExpectedMd5,
+            DirectDownloadUrl = resolved.MirrorUrls[0],
+            MirrorUrls = resolved.MirrorUrls.Skip(1).ToList()
+        };
     }
 
     private static List<CatalogItem> ParseCatalogJson(string json)

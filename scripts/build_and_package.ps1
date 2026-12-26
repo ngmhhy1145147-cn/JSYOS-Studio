@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $dotnetHome = Join-Path $repoRoot "_dotnet_home"
 $nugetPkgs = Join-Path $repoRoot "_nuget"
 $tmpDir = Join-Path $repoRoot "_tmp"
@@ -14,6 +14,13 @@ $portableDir = Join-Path $appDir "portable"
 $slnPath = Join-Path $repoRoot "JsyOsStudio.sln"
 $appProj = Join-Path $repoRoot "src\JsyOs.App\JsyOs.App.csproj"
 $peAgentBuild = Join-Path $repoRoot "src\JsyOs.PeAgent\build.ps1"
+
+foreach ($cacheDir in @($dotnetHome, $nugetPkgs, $tmpDir)) {
+    $fullCache = [System.IO.Path]::GetFullPath($cacheDir)
+    if (-not $fullCache.StartsWith($repoRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to create intermediate directory outside repo root: $fullCache"
+    }
+}
 
 New-Item -ItemType Directory -Force -Path $dotnetHome, $nugetPkgs, $tmpDir, $appDir, $portableDir | Out-Null
 
@@ -79,9 +86,19 @@ foreach ($item in @($lightExe, $lightAgent, $portableExe, $portableAgent)) {
 }
 
 if ($CleanIntermediates) {
-    Write-Host "Cleaning all bin\, obj\, and _* intermediate directories under $repoRoot..."
+    Write-Host "Cleaning all bin\, obj\, and _* intermediate directories under $repoRoot (excluding .git)..."
+    try {
+        & dotnet build-server shutdown | Out-Null
+    }
+    catch {
+        # Best-effort shutdown so MSBuild/Razor servers release handles in _tmp / _dotnet_home
+    }
+
     $targets = Get-ChildItem -Path $repoRoot -Recurse -Directory -Force |
-        Where-Object { $_.Name -in @("bin", "obj") -or $_.Name -like "_*" } |
+        Where-Object {
+            $_.FullName -notmatch '\\\.git(\\|$)' -and
+            ($_.Name -in @("bin", "obj") -or $_.Name -like "_*")
+        } |
         Sort-Object { $_.FullName.Length } -Descending
 
     foreach ($dir in $targets) {
@@ -90,8 +107,16 @@ if ($CleanIntermediates) {
         }
     }
 
-    $retainedFiles = Get-ChildItem -Path $repoRoot -Recurse -File -Force
+    foreach ($cacheDir in @($dotnetHome, $nugetPkgs, $tmpDir)) {
+        $fullCache = [System.IO.Path]::GetFullPath($cacheDir)
+        if ($fullCache.StartsWith($repoRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path $fullCache)) {
+            Remove-Item -Path $fullCache -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $retainedFiles = Get-ChildItem -Path $repoRoot -Recurse -File -Force |
+        Where-Object { $_.FullName -notmatch '\\\.git(\\|$)' }
     $totalBytes = ($retainedFiles | Measure-Object -Property Length -Sum).Sum
     if ($null -eq $totalBytes) { $totalBytes = 0 }
-    Write-Host ("Cleanup complete. Retained files: {0:N0}, Total size: {1:N0} bytes ({2:F2} MB)" -f $retainedFiles.Count, $totalBytes, ($totalBytes / 1MB))
+    Write-Host ("Cleanup complete. Retained non-.git files: {0:N0}, Total size: {1:N0} bytes ({2:F2} MB)" -f $retainedFiles.Count, $totalBytes, ($totalBytes / 1MB))
 }

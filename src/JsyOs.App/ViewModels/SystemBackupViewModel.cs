@@ -11,6 +11,7 @@ public sealed class SystemBackupViewModel : ObservableObject
     private readonly AppContextService _ctx;
     private readonly ISystemBackupService _backupService;
     private readonly IImageDeployService _imageDeployService;
+    private readonly IDiskGuidResolver? _diskGuidResolver;
 
     private int _selectedTabIndex;
     private string _backupSourcePath = "C:\\";
@@ -28,11 +29,13 @@ public sealed class SystemBackupViewModel : ObservableObject
     public SystemBackupViewModel(
         AppContextService ctx,
         ISystemBackupService backupService,
-        IImageDeployService imageDeployService)
+        IImageDeployService imageDeployService,
+        IDiskGuidResolver? diskGuidResolver = null)
     {
         _ctx = ctx;
         _backupService = backupService;
         _imageDeployService = imageDeployService;
+        _diskGuidResolver = diskGuidResolver;
 
         BrowseBackupSourceFolderCommand = new RelayCommand(BrowseBackupSourceFolder);
         BrowseBackupDestWimCommand = new RelayCommand(BrowseBackupDestWim);

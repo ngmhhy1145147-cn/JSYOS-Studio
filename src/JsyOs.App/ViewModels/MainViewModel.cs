@@ -58,6 +58,14 @@ public sealed class MainViewModel : ObservableObject
         if (AutoMode is not null)
         {
             AutoMode.SwitchToFullModeRequested += () => QueueModeSwitch(AppMode.Full);
+            AutoMode.SwitchToFullPageRequested += page =>
+            {
+                if (ActiveMode != AppMode.Full)
+                {
+                    QueueModeSwitch(AppMode.Full);
+                }
+                ActivePage = page;
+            };
         }
 
         NavigateCommand = new RelayCommand(p =>

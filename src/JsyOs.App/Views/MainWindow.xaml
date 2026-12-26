@@ -267,13 +267,15 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Firmware / SecureBoot / CA2023 Pill -->
-                    <Border Style="{StaticResource StatusPill}" Margin="0,0,8,0">
+                    <!-- Firmware / SecureBoot / CA2023 Pill (Full Mode) -->
+                    <Border Style="{StaticResource StatusPill}" Margin="0,0,8,0"
+                            Visibility="{Binding IsFullMode, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding FirmwarePillText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
 
-                    <!-- TPM Pill -->
-                    <Border Style="{StaticResource StatusPill}" Margin="0,0,8,0">
+                    <!-- TPM Pill (Full Mode) -->
+                    <Border Style="{StaticResource StatusPill}" Margin="0,0,8,0"
+                            Visibility="{Binding IsFullMode, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding SecurityPillText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
 

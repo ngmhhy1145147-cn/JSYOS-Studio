@@ -29,6 +29,7 @@ public sealed class WinPeViewModel : ObservableObject
     private readonly IWinPeAcquisitionService? _acquisitionService;
     private readonly IWinPePatcherService? _patcherService;
     private readonly IDiskGuidResolver? _diskGuidResolver;
+    private readonly IOneClickWinPeService? _oneClickWinPeService;
 
     private DiscoveredPeAsset? _selectedAsset;
     private string _wimPath = string.Empty;
@@ -56,6 +57,9 @@ public sealed class WinPeViewModel : ObservableObject
     private bool _taskFormatTarget;
     private bool _taskAutoReboot = true;
     private string _taskManifestPreviewJson = string.Empty;
+    private bool _forceRebuildPatchedPe;
+    private bool _oneClickRebootImmediately = true;
+    private string _oneClickPeStatusText = "自动检查或从本机 WinRE 派生定制 WinPE（内置图形安装器），写入一次性 /bootsequence 并重启直达 PE。";
 
     public WinPeViewModel(
         AppContextService ctx,
@@ -63,7 +67,8 @@ public sealed class WinPeViewModel : ObservableObject
         IBcdService bcdService,
         IWinPeAcquisitionService? acquisitionService = null,
         IWinPePatcherService? patcherService = null,
-        IDiskGuidResolver? diskGuidResolver = null)
+        IDiskGuidResolver? diskGuidResolver = null,
+        IOneClickWinPeService? oneClickWinPeService = null)
     {
         _ctx = ctx;
         _winPeService = winPeService;
@@ -71,6 +76,7 @@ public sealed class WinPeViewModel : ObservableObject
         _acquisitionService = acquisitionService;
         _patcherService = patcherService;
         _diskGuidResolver = diskGuidResolver;
+        _oneClickWinPeService = oneClickWinPeService;
 
         _peAgentExePath = ResolveDefaultPeAgentPath();
 
@@ -116,6 +122,14 @@ public sealed class WinPeViewModel : ObservableObject
 
         OpenWinPeAdvancedCommand = new RelayCommand(() => _ctx.Dialogs.ShowWinPeAdvanced(this));
         CopySelectedBcdGuidCommand = new RelayCommand(CopySelectedBcdGuid, () => SelectedBcdEntry is not null);
+        PreviewOneClickEnterWinPeCommand = new AsyncRelayCommand(
+            PreviewOneClickEnterWinPeAsync,
+            () => !_ctx.IsBusy && _oneClickWinPeService is not null,
+            OnError);
+        OneClickEnterWinPeCommand = new AsyncRelayCommand(
+            OneClickEnterWinPeAsync,
+            () => !_ctx.IsBusy && _oneClickWinPeService is not null,
+            OnError);
 
         ApplySettingsToFields();
         _ctx.SettingsApplied += ApplySettingsToFields;
@@ -339,6 +353,24 @@ public sealed class WinPeViewModel : ObservableObject
         private set => SetProperty(ref _taskManifestPreviewJson, value);
     }
 
+    public bool ForceRebuildPatchedPe
+    {
+        get => _forceRebuildPatchedPe;
+        set => SetProperty(ref _forceRebuildPatchedPe, value);
+    }
+
+    public bool OneClickRebootImmediately
+    {
+        get => _oneClickRebootImmediately;
+        set => SetProperty(ref _oneClickRebootImmediately, value);
+    }
+
+    public string OneClickPeStatusText
+    {
+        get => _oneClickPeStatusText;
+        private set => SetProperty(ref _oneClickPeStatusText, value);
+    }
+
     public ICommand DiscoverAssetsCommand { get; }
     public ICommand BrowseWimCommand { get; }
     public ICommand BrowseSdiCommand { get; }
@@ -358,6 +390,8 @@ public sealed class WinPeViewModel : ObservableObject
     public ICommand CopyAndInjectPeCommand { get; }
     public ICommand OpenWinPeAdvancedCommand { get; }
     public ICommand CopySelectedBcdGuidCommand { get; }
+    public ICommand PreviewOneClickEnterWinPeCommand { get; }
+    public ICommand OneClickEnterWinPeCommand { get; }
 
     public async Task InitializeAsync()
     {
@@ -933,6 +967,83 @@ public sealed class WinPeViewModel : ObservableObject
         catch
         {
             // Ignore clipboard contention
+        }
+    }
+
+    private OneClickWinPeRequest BuildOneClickRequest()
+    {
+        string workDir = string.IsNullOrWhiteSpace(_ctx.Settings.WorkingDirectory)
+            ? AppPaths.DefaultWorkspaceDir
+            : _ctx.Settings.WorkingDirectory;
+        string agentPath = string.IsNullOrWhiteSpace(PeAgentExePath)
+            ? ResolveDefaultPeAgentPath()
+            : PeAgentExePath.Trim();
+        string label = string.IsNullOrWhiteSpace(MenuLabel) ? "JSYOS WinPE 维护系统" : MenuLabel.Trim();
+
+        return new OneClickWinPeRequest(
+            WorkspaceDirectory: workDir,
+            PeAgentExePath: agentPath,
+            MenuLabel: label,
+            TimeoutSeconds: TimeoutSeconds,
+            ForceRebuildPatchedPe: ForceRebuildPatchedPe,
+            RebootImmediately: OneClickRebootImmediately,
+            EmbeddedTaskManifest: null);
+    }
+
+    public async Task PreviewOneClickEnterWinPeAsync()
+    {
+        if (_oneClickWinPeService is null) return;
+        var req = BuildOneClickRequest();
+        var plan = await _oneClickWinPeService.PreviewEnterWinPeAsync(req);
+        _ctx.Dialogs.ShowPlanPreview(plan with { DryRun = _ctx.DryRunMode });
+    }
+
+    public async Task OneClickEnterWinPeAsync()
+    {
+        if (_oneClickWinPeService is null) return;
+        var req = BuildOneClickRequest();
+        var plan = await _oneClickWinPeService.PreviewEnterWinPeAsync(req);
+        if (!plan.CanExecute)
+        {
+            _ctx.Dialogs.ShowError("一键进入 PE 校验失败", plan.BlockingReason ?? "请检查工作区与 JsyOsPeAgent.exe 路径。");
+            return;
+        }
+
+        bool dryRun = _ctx.DryRunMode;
+        if (!dryRun)
+        {
+            string rebootNote = req.RebootImmediately
+                ? "写入完成后将立即重启电脑，并一次性直接进入 JSYOS 定制 WinPE！"
+                : "写入完成后将保持当前桌面，下次手动重启时自动进入 JSYOS 定制 WinPE。";
+            bool ok = _ctx.Dialogs.Confirm(
+                "确认一键进入 WinPE",
+                $"将自动检查/生成内置 JSYOS 图形安装器的定制 WinPE，并写入一次性 /bootsequence 引导：\n\n" +
+                $"工作区 PE：{Path.Combine(req.WorkspaceDirectory, "pe", "jsyos_pe_patched.wim")}\n" +
+                $"BCD 菜单：{req.MenuLabel}\n" +
+                $"强制重建 PE：{(req.ForceRebuildPatchedPe ? "是" : "否（如已最新则复用）")}\n\n" +
+                rebootNote,
+                req.RebootImmediately ? "准备并立即重启进入 PE" : "仅准备 WinPE 引导",
+                isDanger: req.RebootImmediately);
+            if (!ok) return;
+        }
+
+        _ctx.IsBusy = true;
+        OneClickPeStatusText = "正在执行一键进入 WinPE 准备...";
+        try
+        {
+            var progress = new Progress<OperationProgress>(p => _ctx.SetProgress(p.Stage, p.Percentage, p.Message));
+            var result = await _oneClickWinPeService.EnterWinPeAsync(req, dryRun, progress);
+            OneClickPeStatusText = result.Summary;
+            _ctx.ReportResult(result, "一键进入 WinPE");
+            if (result.Success && !dryRun)
+            {
+                await RefreshBcdAsync();
+                await DiscoverAssetsAsync();
+            }
+        }
+        finally
+        {
+            _ctx.IsBusy = false;
         }
     }
 

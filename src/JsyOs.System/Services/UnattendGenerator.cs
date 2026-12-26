@@ -44,10 +44,28 @@ public static class UnattendGenerator
         sb.AppendLine($"      <TimeZone>{safeTz}</TimeZone>");
         sb.AppendLine("    </component>");
 
+        bool forceLocalAccount = options.SkipMicrosoftAccountAndForceLocalAdmin || options.SkipOobeStraightToDesktop;
+        bool autoLogon = options.AutoLogonAdmin || options.SkipOobeStraightToDesktop;
+        bool skipOobe = options.SkipOobeStraightToDesktop || (options.SkipMicrosoftAccountAndForceLocalAdmin && options.AutoLogonAdmin);
+
         var specializeCmds = new List<(string Desc, string Cmd)>();
-        if (options.SkipMicrosoftAccountAndForceLocalAdmin)
+        if (options.BypassWin11Requirements)
+        {
+            specializeCmds.Add(("Bypass TPM 2.0 (specialize)", @"reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f"));
+            specializeCmds.Add(("Bypass RAM Check (specialize)", @"reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f"));
+            specializeCmds.Add(("Bypass SecureBoot Check (specialize)", @"reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f"));
+            specializeCmds.Add(("Bypass CPU Check (specialize)", @"reg add HKLM\SYSTEM\Setup\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f"));
+            specializeCmds.Add(("Bypass Storage Check (specialize)", @"reg add HKLM\SYSTEM\Setup\LabConfig /v BypassStorageCheck /t REG_DWORD /d 1 /f"));
+            specializeCmds.Add(("Allow Upgrades With Unsupported TPM or CPU", @"reg add HKLM\SYSTEM\Setup\MoSetup /v AllowUpgradesWithUnsupportedTPMOrCPU /t REG_DWORD /d 1 /f"));
+        }
+        if (forceLocalAccount)
         {
             specializeCmds.Add(("Skip MSA Requirement (BypassNRO)", @"reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f"));
+        }
+        if (skipOobe)
+        {
+            specializeCmds.Add(("Disable OOBE Privacy Experience", @"reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE /v DisablePrivacyExperience /t REG_DWORD /d 1 /f"));
+            specializeCmds.Add(("Disable First Logon Animation", @"reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v EnableFirstLogonAnimation /t REG_DWORD /d 0 /f"));
         }
         if (options.DisableTelemetry)
         {
@@ -57,6 +75,12 @@ public static class UnattendGenerator
         if (options.RemoveBloatware)
         {
             specializeCmds.Add(("Disable Consumer Features", @"reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent /v DisableWindowsConsumerFeatures /t REG_DWORD /d 1 /f"));
+        }
+        if (options.DisableDefender)
+        {
+            specializeCmds.Add(("Disable Defender Policy (best-effort)", @"reg add ""HKLM\SOFTWARE\Policies\Microsoft\Windows Defender"" /v DisableAntiSpyware /t REG_DWORD /d 1 /f"));
+            specializeCmds.Add(("Disable Defender SpyNet Reporting", @"reg add ""HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet"" /v SpynetReporting /t REG_DWORD /d 0 /f"));
+            specializeCmds.Add(("Disable Defender Sample Submission", @"reg add ""HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet"" /v SubmitSamplesConsent /t REG_DWORD /d 2 /f"));
         }
 
         if (specializeCmds.Count > 0)
@@ -84,15 +108,16 @@ public static class UnattendGenerator
         sb.AppendLine($"    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"{arch}\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">");
         sb.AppendLine("      <OOBE>");
         sb.AppendLine("        <HideEULAPage>true</HideEULAPage>");
+        sb.AppendLine($"        <HideLocalAccountScreen>{(forceLocalAccount || skipOobe ? "true" : "false")}</HideLocalAccountScreen>");
         sb.AppendLine("        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>");
-        sb.AppendLine($"        <HideOnlineAccountScreens>{(options.SkipMicrosoftAccountAndForceLocalAdmin ? "true" : "false")}</HideOnlineAccountScreens>");
-        sb.AppendLine("        <HideWirelessSetupInOOBE>false</HideWirelessSetupInOOBE>");
+        sb.AppendLine($"        <HideOnlineAccountScreens>{(forceLocalAccount || skipOobe ? "true" : "false")}</HideOnlineAccountScreens>");
+        sb.AppendLine($"        <HideWirelessSetupInOOBE>{(skipOobe ? "true" : "false")}</HideWirelessSetupInOOBE>");
         sb.AppendLine("        <ProtectYourPC>3</ProtectYourPC>");
         sb.AppendLine("        <SkipMachineOOBE>false</SkipMachineOOBE>");
         sb.AppendLine("        <SkipUserOOBE>false</SkipUserOOBE>");
         sb.AppendLine("      </OOBE>");
 
-        if (options.SkipMicrosoftAccountAndForceLocalAdmin)
+        if (forceLocalAccount)
         {
             sb.AppendLine("      <UserAccounts>");
             sb.AppendLine("        <LocalAccounts>");
@@ -101,36 +126,59 @@ public static class UnattendGenerator
             sb.AppendLine($"              <Value>{safePass}</Value>");
             sb.AppendLine("              <PlainText>true</PlainText>");
             sb.AppendLine("            </Password>");
-            sb.AppendLine($"            <Description>JSYOS Local Administrator</Description>");
+            sb.AppendLine("            <Description>JSYOS Local Administrator</Description>");
             sb.AppendLine($"            <DisplayName>{safeAdmin}</DisplayName>");
             sb.AppendLine("            <Group>Administrators</Group>");
             sb.AppendLine($"            <Name>{safeAdmin}</Name>");
             sb.AppendLine("          </LocalAccount>");
             sb.AppendLine("        </LocalAccounts>");
             sb.AppendLine("      </UserAccounts>");
-
-            if (options.AutoLogonAdmin)
-            {
-                sb.AppendLine("      <AutoLogon>");
-                sb.AppendLine("        <Password>");
-                sb.AppendLine($"          <Value>{safePass}</Value>");
-                sb.AppendLine("          <PlainText>true</PlainText>");
-                sb.AppendLine("        </Password>");
-                sb.AppendLine("        <Enabled>true</Enabled>");
-                sb.AppendLine("        <LogonCount>9999999</LogonCount>");
-                sb.AppendLine($"        <Username>{safeAdmin}</Username>");
-                sb.AppendLine("      </AutoLogon>");
-            }
         }
 
+        if (autoLogon)
+        {
+            sb.AppendLine("      <AutoLogon>");
+            sb.AppendLine("        <Password>");
+            sb.AppendLine($"          <Value>{safePass}</Value>");
+            sb.AppendLine("          <PlainText>true</PlainText>");
+            sb.AppendLine("        </Password>");
+            sb.AppendLine("        <Enabled>true</Enabled>");
+            sb.AppendLine("        <LogonCount>9999999</LogonCount>");
+            sb.AppendLine($"        <Username>{safeAdmin}</Username>");
+            sb.AppendLine("      </AutoLogon>");
+        }
+
+        var firstLogonCmds = new List<(string Desc, string Cmd)>();
+        if (options.ClassicContextMenu)
+        {
+            firstLogonCmds.Add((
+                "Enable Windows 11 classic right-click context menu",
+                @"reg add ""HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"" /ve /d """" /f"));
+        }
+        if (options.PreserveWifiProfiles)
+        {
+            firstLogonCmds.Add((
+                "Import preserved Wi-Fi WLAN profiles and remove staging directory",
+                @"cmd.exe /c if exist ""%WINDIR%\Temp\JsyOsWifiProfiles"" ((for %f in (""%WINDIR%\Temp\JsyOsWifiProfiles\*.xml"") do netsh wlan add profile filename=""%f"" user=all) & rmdir /s /q ""%WINDIR%\Temp\JsyOsWifiProfiles"")"));
+        }
         if (options.RemoveBloatware)
         {
+            firstLogonCmds.Add((
+                "Remove preinstalled consumer bloatware",
+                @"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ""@('*BingNews*','*BingWeather*','*Clipchamp*','*Disney*','*MicrosoftSolitaireCollection*','*Spotify*','*TikTok*','*XboxGamingOverlay*','*ZuneVideo*') | ForEach-Object { Get-AppxPackage -Name $_ -AllUsers | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue }"""));
+        }
+
+        if (firstLogonCmds.Count > 0)
+        {
             sb.AppendLine("      <FirstLogonCommands>");
-            sb.AppendLine("        <SynchronousCommand wcm:action=\"add\">");
-            sb.AppendLine("          <Order>1</Order>");
-            sb.AppendLine("          <Description>Remove preinstalled consumer bloatware</Description>");
-            sb.AppendLine("          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"@('*BingNews*','*BingWeather*','*Clipchamp*','*Disney*','*MicrosoftSolitaireCollection*','*Spotify*','*TikTok*','*XboxGamingOverlay*','*ZuneVideo*') | ForEach-Object { Get-AppxPackage -Name $_ -AllUsers | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue }\"</CommandLine>");
-            sb.AppendLine("        </SynchronousCommand>");
+            for (int i = 0; i < firstLogonCmds.Count; i++)
+            {
+                sb.AppendLine("        <SynchronousCommand wcm:action=\"add\">");
+                sb.AppendLine($"          <Order>{i + 1}</Order>");
+                sb.AppendLine($"          <Description>{Escape(firstLogonCmds[i].Desc)}</Description>");
+                sb.AppendLine($"          <CommandLine>{Escape(firstLogonCmds[i].Cmd)}</CommandLine>");
+                sb.AppendLine("        </SynchronousCommand>");
+            }
             sb.AppendLine("      </FirstLogonCommands>");
         }
 

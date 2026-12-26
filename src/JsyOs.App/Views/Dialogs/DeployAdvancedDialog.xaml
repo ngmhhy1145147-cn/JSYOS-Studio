@@ -47,11 +47,15 @@
 
                             <StackPanel Grid.Column="0">
                                 <WrapPanel Margin="0,0,0,10">
+                                    <CheckBox Style="{StaticResource FluentToggleSwitch}" Content="跳过 OOBE 联网/微软账号直达桌面" IsChecked="{Binding SkipOobeStraightToDesktop}" Margin="0,0,20,8" />
                                     <CheckBox Style="{StaticResource FluentToggleSwitch}" Content="绕过 Win11 TPM/RAM/SecureBoot 检查" IsChecked="{Binding BypassWin11Requirements}" Margin="0,0,20,8" />
                                     <CheckBox Style="{StaticResource FluentToggleSwitch}" Content="跳过微软账号强制创建本地管理员" IsChecked="{Binding SkipMicrosoftAccountAndForceLocalAdmin}" Margin="0,0,20,8" />
                                     <CheckBox Content="首次自动登录管理员" IsChecked="{Binding AutoLogonAdmin}" Margin="0,0,18,8" />
+                                    <CheckBox Content="恢复经典右键菜单 (Win10 样式)" IsChecked="{Binding ClassicContextMenu}" Margin="0,0,18,8" />
+                                    <CheckBox Content="保留本机 WiFi 配置并自动导入" IsChecked="{Binding PreserveWifiProfiles}" Margin="0,0,18,8" />
                                     <CheckBox Content="禁用遥测 (AllowTelemetry=0)" IsChecked="{Binding DisableTelemetry}" Margin="0,0,18,8" />
-                                    <CheckBox Content="精简预装 Bloatware" IsChecked="{Binding RemoveBloatware}" Margin="0,0,0,8" />
+                                    <CheckBox Content="精简预装 Bloatware" IsChecked="{Binding RemoveBloatware}" Margin="0,0,18,8" />
+                                    <CheckBox Content="禁用 Defender 策略 (可选)" IsChecked="{Binding DisableDefender}" Margin="0,0,0,8" />
                                 </WrapPanel>
 
                                 <Grid>

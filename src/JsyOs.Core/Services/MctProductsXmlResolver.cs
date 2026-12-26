@@ -158,7 +158,7 @@ public sealed class MctProductsXmlResolver : IMctProductsXmlResolver
                 string? sha1 = NormalizeHash(GetAttrOrElement(fileEl, "Sha1", "SHA1Hash", "Hash"), 40);
                 string? md5 = NormalizeHash(GetAttrOrElement(fileEl, "Md5", "MD5Hash"), 32);
 
-                string version = !string.IsNullOrWhiteSpace(catalogVersion)
+                string version = !string.IsNullOrWhiteSpace(catalogVersion) && !IsGenericManifestVersion(catalogVersion)
                     ? catalogVersion
                     : InferVersionFromPathOrName(fileName, filePath);
 
@@ -275,6 +275,8 @@ public sealed class MctProductsXmlResolver : IMctProductsXmlResolver
 
         // Synthesize Global CDN <-> China Edge node mirror variants.
         string host = baseUri.Host.ToLowerInvariant();
+        bool isFileStreamingService = baseUri.AbsolutePath.Contains("/filestreamingservice/", StringComparison.OrdinalIgnoreCase);
+
         if (host.Equals("software-static.download.prss.microsoft.com", StringComparison.OrdinalIgnoreCase))
         {
             TryAdd(ReplaceHost(baseUri, "software.download.prss.microsoft.com"));
@@ -287,14 +289,30 @@ public sealed class MctProductsXmlResolver : IMctProductsXmlResolver
         }
         else if (host.Equals("dl.delivery.mp.microsoft.com", StringComparison.OrdinalIgnoreCase))
         {
-            TryAdd(ReplaceHost(baseUri, "tlu.dl.delivery.mp.microsoft.com"));
-            TryAdd(ReplaceHost(baseUri, "software-static.download.prss.microsoft.com"));
-            TryAdd(ReplaceHost(baseUri, "software.download.prss.microsoft.com"));
+            if (!isFileStreamingService)
+            {
+                TryAdd(ReplaceHost(baseUri, "tlu.dl.delivery.mp.microsoft.com"));
+                if (baseUri.Scheme == Uri.UriSchemeHttp)
+                {
+                    TryAdd(ReplaceSchemeHttps(baseUri, "dl.delivery.mp.microsoft.com"));
+                }
+
+                TryAdd(ReplaceHost(baseUri, "software-static.download.prss.microsoft.com"));
+                TryAdd(ReplaceHost(baseUri, "software.download.prss.microsoft.com"));
+            }
         }
         else if (host.Equals("tlu.dl.delivery.mp.microsoft.com", StringComparison.OrdinalIgnoreCase))
         {
             TryAdd(ReplaceHost(baseUri, "dl.delivery.mp.microsoft.com"));
-            TryAdd(ReplaceHost(baseUri, "software.download.prss.microsoft.com"));
+            if (!isFileStreamingService)
+            {
+                if (baseUri.Scheme == Uri.UriSchemeHttp)
+                {
+                    TryAdd(ReplaceSchemeHttps(baseUri, "dl.delivery.mp.microsoft.com"));
+                }
+
+                TryAdd(ReplaceHost(baseUri, "software.download.prss.microsoft.com"));
+            }
         }
 
         return urls;
@@ -303,6 +321,17 @@ public sealed class MctProductsXmlResolver : IMctProductsXmlResolver
     private static string ReplaceHost(Uri uri, string newHost)
     {
         var builder = new UriBuilder(uri) { Host = newHost };
+        return builder.Uri.AbsoluteUri;
+    }
+
+    private static string ReplaceSchemeHttps(Uri uri, string newHost)
+    {
+        var builder = new UriBuilder(uri)
+        {
+            Scheme = Uri.UriSchemeHttps,
+            Host = newHost,
+            Port = -1
+        };
         return builder.Uri.AbsoluteUri;
     }
 
@@ -551,6 +580,13 @@ public sealed class MctProductsXmlResolver : IMctProductsXmlResolver
         return "x64";
     }
 
+    private static bool IsGenericManifestVersion(string version)
+    {
+        return global::System.Text.RegularExpressions.Regex.IsMatch(
+            version.Trim(),
+            @"^\d+(\.\d+)+$");
+    }
+
     private static string InferVersionFromPathOrName(string fileName, string filePath)
     {
         string combined = $"{fileName} {filePath}";
@@ -558,6 +594,7 @@ public sealed class MctProductsXmlResolver : IMctProductsXmlResolver
         if (combined.Contains("26200", StringComparison.OrdinalIgnoreCase) || combined.Contains("25H2", StringComparison.OrdinalIgnoreCase)) return "25H2";
         if (combined.Contains("26100", StringComparison.OrdinalIgnoreCase) || combined.Contains("24H2", StringComparison.OrdinalIgnoreCase)) return "24H2";
         if (combined.Contains("22631", StringComparison.OrdinalIgnoreCase) || combined.Contains("23H2", StringComparison.OrdinalIgnoreCase)) return "23H2";
+        if (combined.Contains("22621", StringComparison.OrdinalIgnoreCase)) return "22H2 (Win11)";
         if (combined.Contains("19045", StringComparison.OrdinalIgnoreCase) || combined.Contains("22H2", StringComparison.OrdinalIgnoreCase)) return "22H2";
         return "MCT";
     }

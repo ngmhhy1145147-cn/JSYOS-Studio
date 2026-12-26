@@ -186,7 +186,21 @@ public sealed record PeTaskManifest(
     bool AutoRebootAfterComplete,
     bool RemoveTempPeEntryOnComplete,
     string? PeBcdLoaderGuid,
-    string? PeBcdSdiGuid);
+    string? PeBcdSdiGuid,
+    string? BackupDestinationDiskGuid = null,
+    string? BackupDestinationPartitionGuid = null,
+    string? BackupDestinationRelativePath = null,
+    string? BackupCompression = null,
+    string? BackupImageName = null,
+    string? WifiProfilesRelativePath = null,
+    bool SkipOobeStraightToDesktop = false,
+    bool BypassWin11Requirements = true,
+    bool ClassicContextMenu = false,
+    bool DisableTelemetry = false,
+    bool RemoveBloatware = false,
+    bool DisableDefender = false,
+    string? AssetsDiskGuid = null,
+    string? AssetsPartitionGuid = null);
 
 public sealed record PePatchRequest(
     string SourceWimPath,
@@ -208,7 +222,11 @@ public sealed record UnattendOptions(
     string AdminPassword = "",
     bool AutoLogonAdmin = false,
     bool DisableTelemetry = true,
-    bool RemoveBloatware = false);
+    bool RemoveBloatware = false,
+    bool SkipOobeStraightToDesktop = false,
+    bool ClassicContextMenu = false,
+    bool DisableDefender = false,
+    bool PreserveWifiProfiles = false);
 
 public sealed record VhdxInstallRequest(
     string VhdxFilePath,
@@ -325,3 +343,25 @@ public sealed record AutoModeExecutionRequest(
     bool DryRun,
     bool ExplicitConfirmationAccepted,
     string? ConfirmationToken);
+
+public sealed record DriverBackupSummary(
+    string BackupDirectory,
+    int InfCount,
+    long TotalBytes,
+    DateTime CreatedUtc,
+    string OsCaption,
+    string Architecture);
+
+public sealed record OneClickWinPeRequest(
+    string WorkspaceDirectory,
+    string PeAgentExePath,
+    string MenuLabel,
+    int TimeoutSeconds,
+    bool ForceRebuildPatchedPe = false,
+    bool RebootImmediately = true,
+    PeTaskManifest? EmbeddedTaskManifest = null);
+
+public sealed record OfflineOobePatchRequest(
+    string TargetWindowsRoot,
+    UnattendOptions Unattend,
+    string? WifiProfilesDirectory = null);

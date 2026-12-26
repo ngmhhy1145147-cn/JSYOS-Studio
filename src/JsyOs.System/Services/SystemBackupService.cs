@@ -5,8 +5,23 @@ using JsyOs.Core.Models;
 
 namespace JsyOs.System.Services;
 
-public sealed class SystemBackupService(IProcessRunner runner, IWinPeService winPeService, ILogService log) : ISystemBackupService
+public sealed class SystemBackupService(
+    IProcessRunner runner,
+    IWinPeService winPeService,
+    ILogService log,
+    IDiskGuidResolver? diskGuidResolver = null) : ISystemBackupService
 {
+    private const string DefaultPeLoaderGuid = "{0db61bc1-4b2f-4c2e-b2c2-282841c096b4}";
+    private const string DefaultPeSdiGuid = "{97f54654-9745-4b9c-aeab-907558fe1510}";
+    private const string EspTypeGuid = "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}";
+
+    private static readonly JsonSerializerOptions PeTaskJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private readonly IDiskGuidResolver _diskGuidResolver = diskGuidResolver ?? new DiskGuidResolver(log);
     public async Task<OperationPlan> PreviewBackupAsync(SystemBackupRequest request, CancellationToken ct = default)
     {
         var warnings = new List<string>();
@@ -49,6 +64,7 @@ public sealed class SystemBackupService(IProcessRunner runner, IWinPeService win
             }
 
             string workDir = Path.GetFullPath(request.WorkingDirectory);
+            targetPaths.Add(Path.Combine(workDir, "jsyos_pe_task.json"));
             targetPaths.Add(Path.Combine(workDir, "backup_task.json"));
             targetPaths.Add(Path.Combine(workDir, "task.ini"));
 
@@ -58,7 +74,7 @@ public sealed class SystemBackupService(IProcessRunner runner, IWinPeService win
                 warnings.Add("未发现本地 WinPE 镜像，离线备份任务暂存后需手动配置 WinPE 引导。");
             }
 
-            plannedCommands.Add($"Write-File \"{Path.Combine(workDir, "backup_task.json")}\" & \"{Path.Combine(workDir, "task.ini")}\"");
+            plannedCommands.Add($"Write-File \"{Path.Combine(workDir, "jsyos_pe_task.json")}\", \"{Path.Combine(workDir, "backup_task.json")}\" & \"{Path.Combine(workDir, "task.ini")}\"");
             plannedCommands.Add($"[WinPE Offline] {dismCmd}");
         }
         else
@@ -145,6 +161,16 @@ public sealed class SystemBackupService(IProcessRunner runner, IWinPeService win
                 """;
             await File.WriteAllTextAsync(taskIniPath, ini, new UTF8Encoding(false), ct).ConfigureAwait(false);
             artifacts.Add(taskIniPath);
+
+            string peTaskJsonPath = Path.Combine(workDir, "jsyos_pe_task.json");
+            PeTaskManifest peManifest = await BuildBackupPeTaskManifestAsync(request, srcNormalized, destFull, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(
+                peTaskJsonPath,
+                JsonSerializer.Serialize(peManifest, PeTaskJsonOptions),
+                new UTF8Encoding(false),
+                ct).ConfigureAwait(false);
+            artifacts.Add(peTaskJsonPath);
+
             executed.AddRange(plan.PlannedCommands);
 
             progress?.Report(new OperationProgress("离线任务已就绪", 100, "Offline WinPE backup task staged."));
@@ -245,11 +271,12 @@ public sealed class SystemBackupService(IProcessRunner runner, IWinPeService win
             }
 
             string workDir = Path.GetFullPath(request.WorkingDirectory);
+            targetPaths.Add(Path.Combine(workDir, "jsyos_pe_task.json"));
             targetPaths.Add(Path.Combine(workDir, "restore_task.json"));
             targetPaths.Add(Path.Combine(workDir, "task.ini"));
             _ = await winPeService.DiscoverLocalPeAssetsAsync(ct).ConfigureAwait(false);
 
-            plannedCommands.Add($"Write-File \"{Path.Combine(workDir, "restore_task.json")}\" & \"{Path.Combine(workDir, "task.ini")}\"");
+            plannedCommands.Add($"Write-File \"{Path.Combine(workDir, "jsyos_pe_task.json")}\", \"{Path.Combine(workDir, "restore_task.json")}\" & \"{Path.Combine(workDir, "task.ini")}\"");
             plannedCommands.Add($"[WinPE Offline] {dismCmd}");
             warnings.Add($"离线恢复将在 WinPE 环境下向 {targetNormalized} 写入系统映像。");
         }
@@ -331,6 +358,16 @@ public sealed class SystemBackupService(IProcessRunner runner, IWinPeService win
                 """;
             await File.WriteAllTextAsync(taskIniPath, ini, new UTF8Encoding(false), ct).ConfigureAwait(false);
             artifacts.Add(taskIniPath);
+
+            string peTaskJsonPath = Path.Combine(workDir, "jsyos_pe_task.json");
+            PeTaskManifest peManifest = await BuildRestorePeTaskManifestAsync(request, srcFull, targetNormalized, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(
+                peTaskJsonPath,
+                JsonSerializer.Serialize(peManifest, PeTaskJsonOptions),
+                new UTF8Encoding(false),
+                ct).ConfigureAwait(false);
+            artifacts.Add(peTaskJsonPath);
+
             executed.AddRange(plan.PlannedCommands);
 
             progress?.Report(new OperationProgress("离线任务已就绪", 100, "Offline WinPE restore task staged."));
@@ -462,4 +499,165 @@ public sealed class SystemBackupService(IProcessRunner runner, IWinPeService win
         BackupCompression.Max => "maximum",
         _ => "fast"
     };
+
+    private static string MapPeCompression(BackupCompression compression) => compression switch
+    {
+        BackupCompression.None => "none",
+        BackupCompression.Fast => "fast",
+        BackupCompression.Max => "max",
+        _ => "fast"
+    };
+
+    private async Task<PeTaskManifest> BuildBackupPeTaskManifestAsync(
+        SystemBackupRequest request,
+        string srcNormalized,
+        string destFull,
+        CancellationToken ct)
+    {
+        IReadOnlyList<DiskPartitionGuidInfo> allParts = await SafeGetGuidsAsync(ct).ConfigureAwait(false);
+
+        string srcDrive = ExtractDriveColon(srcNormalized);
+        DiskPartitionGuidInfo? targetPart = allParts.FirstOrDefault(p =>
+            string.Equals(p.DriveLetter, srcDrive, StringComparison.OrdinalIgnoreCase));
+
+        string destDrive = ExtractDriveColon(destFull);
+        DiskPartitionGuidInfo? destPart = allParts.FirstOrDefault(p =>
+            string.Equals(p.DriveLetter, destDrive, StringComparison.OrdinalIgnoreCase));
+
+        string destRel = MakeVolumeRelativePath(destFull, destDrive);
+        string safeName = SanitizeQuotedLabel(request.ImageName, "JSYOS_Backup");
+
+        return new PeTaskManifest(
+            SchemaVersion: 1,
+            TaskId: $"backup-{DateTime.UtcNow:yyyyMMddHHmmss}",
+            Mode: "backup",
+            CreatedUtc: DateTime.UtcNow,
+            CountdownSeconds: 5,
+            TargetDiskGuid: targetPart?.DiskGuid ?? string.Empty,
+            TargetPartitionGuid: targetPart?.PartitionGuid ?? string.Empty,
+            TargetDiskNumber: targetPart?.DiskNumber ?? -1,
+            TargetPartitionNumber: targetPart?.PartitionNumber ?? 0,
+            TargetPartitionOffsetBytes: targetPart?.OffsetBytes ?? 0,
+            TargetFallbackDrive: srcDrive,
+            FormatTargetBeforeApply: false,
+            FormatFileSystem: "NTFS",
+            SourceDiskGuid: string.Empty,
+            SourcePartitionGuid: string.Empty,
+            SourceImageRelativePath: string.Empty,
+            SourceImageFallbackPath: string.Empty,
+            ImageIndex: 1,
+            EspDiskGuid: null,
+            EspPartitionGuid: null,
+            DriversRelativePath: null,
+            UnattendRelativePath: null,
+            BootRepairMode: null,
+            AutoRebootAfterComplete: true,
+            RemoveTempPeEntryOnComplete: true,
+            PeBcdLoaderGuid: DefaultPeLoaderGuid,
+            PeBcdSdiGuid: DefaultPeSdiGuid,
+            BackupDestinationDiskGuid: destPart?.DiskGuid ?? string.Empty,
+            BackupDestinationPartitionGuid: destPart?.PartitionGuid ?? string.Empty,
+            BackupDestinationRelativePath: destRel,
+            BackupCompression: MapPeCompression(request.Compression),
+            BackupImageName: safeName);
+    }
+
+    private async Task<PeTaskManifest> BuildRestorePeTaskManifestAsync(
+        SystemRestoreRequest request,
+        string srcFull,
+        string targetNormalized,
+        CancellationToken ct)
+    {
+        IReadOnlyList<DiskPartitionGuidInfo> allParts = await SafeGetGuidsAsync(ct).ConfigureAwait(false);
+
+        string targetDrive = ExtractDriveColon(targetNormalized);
+        DiskPartitionGuidInfo? targetPart = allParts.FirstOrDefault(p =>
+            string.Equals(p.DriveLetter, targetDrive, StringComparison.OrdinalIgnoreCase));
+
+        string srcDrive = ExtractDriveColon(srcFull);
+        DiskPartitionGuidInfo? srcPart = allParts.FirstOrDefault(p =>
+            string.Equals(p.DriveLetter, srcDrive, StringComparison.OrdinalIgnoreCase));
+
+        DiskPartitionGuidInfo? espPart = null;
+        if (targetPart is not null && targetPart.PartitionStyle == PartitionStyle.Gpt)
+        {
+            espPart = allParts.FirstOrDefault(p =>
+                p.DiskNumber == targetPart.DiskNumber &&
+                string.Equals(p.GptTypeGuid, EspTypeGuid, StringComparison.OrdinalIgnoreCase))
+                ?? allParts.FirstOrDefault(p => string.Equals(p.GptTypeGuid, EspTypeGuid, StringComparison.OrdinalIgnoreCase));
+        }
+
+        string bootMode = targetPart?.PartitionStyle == PartitionStyle.Mbr ? "BIOS" : "UEFI";
+
+        return new PeTaskManifest(
+            SchemaVersion: 1,
+            TaskId: $"restore-{DateTime.UtcNow:yyyyMMddHHmmss}",
+            Mode: "restore",
+            CreatedUtc: DateTime.UtcNow,
+            CountdownSeconds: 5,
+            TargetDiskGuid: targetPart?.DiskGuid ?? string.Empty,
+            TargetPartitionGuid: targetPart?.PartitionGuid ?? string.Empty,
+            TargetDiskNumber: targetPart?.DiskNumber ?? -1,
+            TargetPartitionNumber: targetPart?.PartitionNumber ?? 0,
+            TargetPartitionOffsetBytes: targetPart?.OffsetBytes ?? 0,
+            TargetFallbackDrive: targetDrive,
+            FormatTargetBeforeApply: false,
+            FormatFileSystem: "NTFS",
+            SourceDiskGuid: srcPart?.DiskGuid ?? string.Empty,
+            SourcePartitionGuid: srcPart?.PartitionGuid ?? string.Empty,
+            SourceImageRelativePath: MakeVolumeRelativePath(srcFull, srcDrive),
+            SourceImageFallbackPath: srcFull,
+            ImageIndex: Math.Max(1, request.ImageIndex),
+            EspDiskGuid: bootMode == "UEFI" ? espPart?.DiskGuid : null,
+            EspPartitionGuid: bootMode == "UEFI" ? espPart?.PartitionGuid : null,
+            DriversRelativePath: null,
+            UnattendRelativePath: null,
+            BootRepairMode: bootMode,
+            AutoRebootAfterComplete: true,
+            RemoveTempPeEntryOnComplete: true,
+            PeBcdLoaderGuid: DefaultPeLoaderGuid,
+            PeBcdSdiGuid: DefaultPeSdiGuid);
+    }
+
+    private async Task<IReadOnlyList<DiskPartitionGuidInfo>> SafeGetGuidsAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await _diskGuidResolver.GetAllPartitionGuidsAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.Warn("SystemBackupService", $"GUID resolution skipped during task manifest build: {ex.Message}");
+            return Array.Empty<DiskPartitionGuidInfo>();
+        }
+    }
+
+    private static string ExtractDriveColon(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        string full = Path.GetFullPath(path);
+        return full.Length >= 2 && char.IsLetter(full[0]) && full[1] == ':'
+            ? $"{char.ToUpperInvariant(full[0])}:"
+            : string.Empty;
+    }
+
+    private static string MakeVolumeRelativePath(string fullPath, string driveColon)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || string.IsNullOrWhiteSpace(driveColon))
+        {
+            return string.Empty;
+        }
+
+        string full = Path.GetFullPath(fullPath);
+        if (full.StartsWith(driveColon, StringComparison.OrdinalIgnoreCase) && full.Length > 2)
+        {
+            return "\\" + full[2..].TrimStart('\\');
+        }
+
+        return string.Empty;
+    }
 }
